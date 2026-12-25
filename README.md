@@ -6,11 +6,11 @@ Sets up a Mac with Homebrew and plain config files, for machines where Nix isn't
 
 ### 1. Checklist
 
-`setup.sh` changes nothing until this list has passed once, except that it installs Homebrew if you say yes. It checks what it can and asks about the rest.
+`setup.sh` changes nothing until this list has passed once, except that it installs Homebrew and 1Password if you say yes. It checks what it can and asks about the rest.
 
 - [ ] Your account is an admin, and GitHub is reachable.
 - [ ] [Homebrew](https://brew.sh) is installed. If not, the script offers to install it. Answer no if your company provides its own.
-- [ ] 1Password is installed (`brew install --cask 1password`) and signed in.
+- [ ] 1Password is installed and signed in. If it isn't installed, the script offers to install it with Homebrew and open it. Answer no if your company provides it.
 - [ ] In 1Password, **Settings → Developer**: **Use the SSH agent** and **Integrate with 1Password CLI** are on.
 - [ ] IT allows the apps in the `Brewfile`, personal config files, and Claude Code on work code. You know which Claude account to use.
 - [ ] Your work email and SSH public key are ready to paste.

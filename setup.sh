@@ -86,17 +86,20 @@ check() {
   fi
 }
 
-confirm() {
+# ask_yes "question": anything but a yes, or no answer at all, is a no.
+ask_yes() {
   local answer
+  read -r -p "    [ask]  $1 [y/N] " answer || answer=
+  case $answer in y | Y | yes) return 0 ;; esac
+  return 1
+}
+
+confirm() {
   if [ "$DRY_RUN" = 1 ]; then
     info "[ask]  $1"
     return 0
   fi
-  read -r -p "    [ask]  $1 [y/N] " answer || answer=
-  case $answer in
-    y | Y | yes) ;;
-    *) TODO=$((TODO + 1)) ;;
-  esac
+  ask_yes "$1" || TODO=$((TODO + 1))
 }
 
 is_admin() { grep -qE '(^| )admin( |$)' <<<"$(id -Gn)"; }
@@ -109,10 +112,9 @@ op_agent_on() {
 
 # Same offer as in install.sh, for a clone made by hand.
 offer_brew() {
-  local answer script
+  local script
   info "Homebrew is missing. If your company provides its own, answer no and use that."
-  read -r -p "    [ask]  Install Homebrew now with its official installer? [y/N] " answer || answer=
-  case $answer in y | Y | yes) ;; *) return 0 ;; esac
+  ask_yes "Install Homebrew now with its official installer?" || return 0
   if script=$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh) &&
     /bin/bash -c "$script"; then
     load_brew || true
@@ -122,7 +124,24 @@ offer_brew() {
   fi
 }
 
+# offer_1password <path of the app>
+offer_1password() {
+  info "1Password is missing. If your company provides it, answer no and use that."
+  ask_yes "Install 1Password now with Homebrew?" || return 0
+  if brew install --cask 1password; then
+    if ask_yes "Open 1Password now?"; then
+      open "$1" || info "could not open it; open 1Password yourself"
+    fi
+    info "In 1Password, sign in, and in Settings > Developer turn on"
+    info "'Use the SSH agent' and 'Integrate with 1Password CLI'."
+    read -r -p "    Press Return when that is done. " || true
+  else
+    info "the 1Password install failed (see above)"
+  fi
+}
+
 checklist() {
+  local op_app="${APPS_DIR:-/Applications}/1Password.app"
   TODO=0
   say "checklist"
   check "admin account" "ask IT for admin rights" is_admin
@@ -130,8 +149,8 @@ checklist() {
   check "Homebrew" "install it from https://brew.sh" have brew
   check "GitHub is reachable" "check the network, VPN or proxy" \
     curl -fsSI --max-time 10 https://github.com
-  check "1Password app" "brew install --cask 1password, then sign in" \
-    test -d "${APPS_DIR:-/Applications}/1Password.app"
+  if [ "$DRY_RUN" = 0 ] && [ ! -d "$op_app" ] && have brew; then offer_1password "$op_app"; fi
+  check "1Password app" "brew install --cask 1password, then sign in" test -d "$op_app"
   check "1Password SSH agent" "1Password > Settings > Developer > Use the SSH agent" op_agent_on
   if [ "$DRY_RUN" = 0 ] && [ ! -t 0 ]; then
     echo "The checklist asks questions; run ./setup.sh checklist in a terminal." >&2

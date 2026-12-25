@@ -86,7 +86,10 @@ echo 'cp "$tmp/new-brew" "$tmp/brewbin/brew"'
 EOF
 cat >"$tmp/new-brew" <<EOF
 #!/bin/bash
-[ "\$1" != shellenv ] || echo 'export PATH="$tmp/brewbin:\$PATH"'
+case "\$*" in
+  shellenv) echo 'export PATH="$tmp/brewbin:\$PATH"' ;;
+  "install --cask 1password") [ -z "\${NO_1PASSWORD:-}" ] && mkdir -p "$tmp/apps/1Password.app" ;;
+esac
 EOF
 chmod +x "$tmp/bare/curl" "$tmp/new-brew"
 export PATH="$tmp/bare:/usr/bin:/bin:/usr/sbin:/sbin" DOTBREW_BREW_PATHS="$tmp/brewbin/brew"
@@ -104,11 +107,27 @@ grep -qx 'v3 args:' <<<"$out" || fail "setup did not start after installing Home
 # setup.sh makes the same offer in its checklist. Without a terminal it stops
 # there, which is far enough to see the result.
 rm "$tmp/brewbin/brew"
+export APPS_DIR="$tmp/apps"
 checklist() { /bin/bash "$repo/setup.sh" "$@" checklist 2>&1 || true; }
 grep -q '\[todo\] Homebrew' <<<"$(echo n | checklist)" || fail "checklist: no was ignored"
 grep -q '\[todo\] Homebrew' <<<"$(echo y | checklist --dry-run)" || fail "checklist: dry run"
 grep -q '\[todo\] Homebrew' <<<"$(echo y | NO_DOWNLOAD=1 checklist)" || fail "checklist: failed download"
 [ ! -e "$tmp/brewbin/brew" ] || fail "checklist installed Homebrew without a yes"
 grep -q '\[ok\]   Homebrew' <<<"$(echo y | checklist)" || fail "checklist: Homebrew not picked up"
+
+# With Homebrew there, the checklist offers 1Password too.
+app="$APPS_DIR/1Password.app"
+grep -q '\[todo\] 1Password app' <<<"$(echo n | checklist)" || fail "1Password: no was ignored"
+grep -q 'Install 1Password' <<<"$(echo y | checklist --dry-run)" && fail "1Password: offered in a dry run"
+grep -q '1Password install failed' <<<"$(echo y | NO_1PASSWORD=1 checklist)" || fail "1Password: failure not reported"
+[ ! -e "$app" ] || fail "1Password installed without a yes"
+printf '#!/bin/bash\necho "open $*"\n' >"$tmp/bare/open"
+chmod +x "$tmp/bare/open"
+out=$(printf 'y\nn\n\n' | checklist)
+grep -q '\[ok\]   1Password app' <<<"$out" || fail "1Password: not picked up"
+grep -q '^open ' <<<"$out" && fail "1Password: opened without a yes"
+rm -r "$app"
+grep -qF "open $app" <<<"$(printf 'y\ny\n\n' | checklist)" || fail "1Password: not opened after a yes"
+grep -q '1Password is missing' <<<"$(checklist </dev/null)" && fail "1Password: offered when installed"
 [ ! -e "$HOME/.local/state/dotbrew/checklist-passed" ] || fail "checklist passed without its questions"
 echo "ok"
