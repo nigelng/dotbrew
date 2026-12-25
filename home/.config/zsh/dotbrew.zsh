@@ -60,6 +60,13 @@ y() {
   rm -f -- "$tmp"
 }
 
+# browse [dir]: fzf file list with fview previews.
+browse() {
+  fd --type f --hidden --exclude .git . "${1:-$PWD}" | fzf --preview 'fview {}' --preview-window right,60% \
+    --bind 'enter:execute(fview --pager {})' --bind 'ctrl-e:execute(nvim {})' \
+    --bind 'ctrl-o:execute-silent(rex open {} 2>/dev/null || open {})'
+}
+
 [[ -n $REX_BIN_DIR && -d $REX_BIN_DIR ]] && path=("$REX_BIN_DIR" $path)
 source "$HOME/.config/zsh/rexdev.zsh"
 

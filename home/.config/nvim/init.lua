@@ -12,6 +12,7 @@ vim.pack.add({
   gh("nvim-lua/plenary.nvim"),
   gh("kdheepak/lazygit.nvim"),
   gh("mikavilpas/yazi.nvim"),
+  gh("prettier/vim-prettier"),
 }, { confirm = false })
 
 pcall(vim.cmd.colorscheme, "catppuccin-mocha")

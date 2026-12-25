@@ -172,3 +172,25 @@ for _, t in ipairs({
   }
   rex.bind(t[3], t[1])
 end
+
+-- Horizontal split of the focused pane: fzf browse with fview previews.
+rex.action{
+  name = "browse",
+  title = "Browse files (fzf + previews)",
+  category = "Files",
+  run = function(ctx, args)
+    local proc = rex.block.call(TERMINAL, "process", { block_id = ctx.block_id }) or {}
+    local dir = (proc.foreground and proc.foreground.cwd)
+      or (proc.ancestors and proc.ancestors[1] and proc.ancestors[1].cwd)
+      or proc.home
+    local split, err = rex.session.new_split{
+      session_id = ctx.session_id, anchor_id = ctx.block_id,
+      direction = "horizontal", side = "after", ratio = 0.45, focus = true,
+      layout = { block = { flavor = SHELL, label = "browse", options = { command = { "zsh", "-ic", "browse" }, cwd = dir } } },
+    }
+    if err ~= nil then error(err, 0) end
+    return { browse = split.block_ids[1], cwd = dir }
+  end,
+}
+
+rex.bind("cmd+shift+o", "browse")

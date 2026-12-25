@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# fview [--pager | --open] [--rev REV] <path>
+# Preview (default) picks a colour renderer by type. --pager opens Markdown
+# in Glow, images and PDFs in Rex (or the system opener outside Rex),
+# directories as an eza tree and archives as a listing (both in less), and
+# everything else in bat. --open hands any file to Rex or the system opener.
+# --rev REV shows <path> (repo-root relative) as it was at REV, via a temp
+# copy that keeps the file name; a path deleted in REV falls back to REV^.
+# A REV that is not a commit (or a run outside a repo) is reported as such.
+# Temp copies live under $TMPDIR/fview-<uid> (/tmp when $TMPDIR is unset),
+# and entries older than a day are pruned on each --rev run. Glow's style is
+# $FVIEW_GLOW_STYLE, Catppuccin Mocha by default.
+set -euo pipefail
+: "${FVIEW_GLOW_STYLE=$HOME/.config/glow/catppuccin-mocha.json}"
+
+usage() {
+  echo "usage: fview [--pager | --open] [--rev REV] <path>" >&2
+  exit 2
+}
+
+mode=preview
+rev=
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --pager) mode=pager ;;
+    --open) mode=open ;;
+    --rev)
+      [[ $# -ge 2 && -n $2 ]] || usage
+      rev=$2
+      shift
+      ;;
+    --) shift && break ;;
+    -*) usage ;;
+    *) break ;;
+  esac
+  shift
+done
+
+if [[ $# -ne 1 || -z ${1:-} ]]; then
+  usage
+fi
+
+f=$1
+
+if [[ -n $rev ]]; then
+  # Check REV first so a bad hash, or a run outside a repo, is not reported
+  # as a missing path. -q hides only the bad-ref message; git's own error
+  # for "not a git repository" still reaches stderr.
+  if ! git rev-parse --verify -q "$rev^{commit}" >/dev/null; then
+    echo "fview: $rev is not a valid commit" >&2
+    exit 1
+  fi
+  # Copies handed to an async opener are never removed on exit, so prune
+  # anything older than a day here instead.
+  # Per-user root, so a shared /tmp never mixes (or prunes) users' copies.
+  tmproot="${TMPDIR:-/tmp}/fview-$(id -u)"
+  mkdir -p "$tmproot"
+  find "$tmproot" -mindepth 1 -maxdepth 1 -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
+  tmpdir=$(mktemp -d "$tmproot/XXXXXX")
+  out="$tmpdir/${f##*/}"
+  if ! git show "$rev:$f" >"$out" 2>/dev/null; then
+    # Deleted in REV (lazygit commitFiles): show it as it was just before.
+    if git show "$rev^:$f" >"$out" 2>/dev/null; then
+      echo "fview: $f was deleted in $rev; showing $rev^" >&2
+    else
+      rm -rf "$tmpdir"
+      echo "fview: $f is not in $rev" >&2
+      exit 1
+    fi
+  fi
+  f=$out
+fi
+
+if [[ -d "$f" ]]; then
+  kind=dir
+else
+  base=$(printf '%s' "${f##*/}" | tr '[:upper:]' '[:lower:]')
+  case "$base" in
+    *.tar | *.tar.gz | *.tgz | *.tar.xz | *.txz | *.tar.bz2 | *.tbz | *.tbz2 | *.tar.zst | *.tzst) kind=tarball ;;
+    *.md | *.markdown) kind=md ;;
+    *.json) kind=json ;;
+    *.png | *.jpg | *.jpeg | *.gif | *.webp) kind=image ;;
+    *.pdf) kind=pdf ;;
+    *.zip | *.7z | *.gz | *.xz | *.bz2 | *.zst | *.rar) kind=archive ;;
+    *) kind=other ;;
+  esac
+fi
+
+# Temp copies are removed on exit, except when another app opens them
+# asynchronously (rex open / open).
+if [[ -n $rev ]]; then
+  case $mode:$kind in
+    open:* | pager:image | pager:pdf) ;;
+    *) trap 'rm -rf "$tmpdir"' EXIT ;;
+  esac
+fi
+
+# Pipe into less; a producer killed by SIGPIPE (141) after an early q is fine.
+page() {
+  local rc=0
+  "$@" | less -R || rc=$?
+  [[ $rc -eq 0 || $rc -eq 141 ]] || return "$rc"
+}
+
+open_file() {
+  if [[ -n ${REX_BLOCK:-} ]]; then
+    rex open "$1"
+  else
+    open "$1"
+  fi
+}
+
+case $mode in
+  open)
+    open_file "$f"
+    ;;
+  preview)
+    case $kind in
+      dir)
+        eza --tree -L 2 --color=always --icons -- "$f"
+        ;;
+      md)
+        cols=${FZF_PREVIEW_COLUMNS:-80}
+        if [[ -n ${FVIEW_GLOW_STYLE:-} ]]; then
+          glow -s "$FVIEW_GLOW_STYLE" -w "$cols" -- "$f"
+        else
+          glow -w "$cols" -- "$f"
+        fi
+        ;;
+      json)
+        if ! jq -C . -- "$f"; then
+          bat --color=always --style=numbers,changes -- "$f"
+        fi
+        ;;
+      image)
+        chafa -s "${FZF_PREVIEW_COLUMNS:-80}x${FZF_PREVIEW_LINES:-24}" -- "$f"
+        ;;
+      pdf)
+        pdftotext -l 3 "$f" -
+        ;;
+      tarball)
+        bsdtar -tvf "$f"
+        ;;
+      archive)
+        7zz l "$f"
+        ;;
+      *)
+        bat --color=always --style=numbers,changes -- "$f"
+        ;;
+    esac
+    ;;
+  pager)
+    case $kind in
+      md)
+        if [[ -n ${FVIEW_GLOW_STYLE:-} ]]; then
+          glow -p -s "$FVIEW_GLOW_STYLE" -- "$f"
+        else
+          glow -p -- "$f"
+        fi
+        ;;
+      image | pdf)
+        open_file "$f"
+        ;;
+      dir)
+        page eza --tree -L 2 --color=always --icons -- "$f"
+        ;;
+      tarball)
+        page bsdtar -tvf "$f"
+        ;;
+      archive)
+        page 7zz l "$f"
+        ;;
+      *)
+        bat --paging=always -- "$f"
+        ;;
+    esac
+    ;;
+esac
