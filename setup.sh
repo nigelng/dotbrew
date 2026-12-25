@@ -13,6 +13,7 @@ STATE="$HOME/.local/state/dotbrew"
 BACKUP="$STATE/backup/$(date +%Y%m%d-%H%M%S)"
 NODE_VERSION=24
 PYTHON_VERSION=3.14
+BREW_PATHS=${DOTBREW_BREW_PATHS:-/opt/homebrew/bin/brew /usr/local/bin/brew}
 DRY_RUN=0
 WARNINGS=0
 TODO=0
@@ -63,7 +64,7 @@ run() {
 
 load_brew() {
   local b
-  for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+  for b in $BREW_PATHS; do
     if [ -x "$b" ]; then
       eval "$("$b" shellenv)"
       return 0
@@ -106,10 +107,26 @@ op_agent_on() {
   [ "$rc" != 2 ] # 2: no agent; 1: agent without keys
 }
 
+# Same offer as in install.sh, for a clone made by hand.
+offer_brew() {
+  local answer script
+  info "Homebrew is missing. If your company provides its own, answer no and use that."
+  read -r -p "    [ask]  Install Homebrew now with its official installer? [y/N] " answer || answer=
+  case $answer in y | Y | yes) ;; *) return 0 ;; esac
+  if script=$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh) &&
+    /bin/bash -c "$script"; then
+    load_brew || true
+    info "Open a new terminal window before you run brew yourself."
+  else
+    info "the Homebrew install failed (see above)"
+  fi
+}
+
 checklist() {
   TODO=0
   say "checklist"
   check "admin account" "ask IT for admin rights" is_admin
+  if [ "$DRY_RUN" = 0 ] && ! have brew; then offer_brew; fi
   check "Homebrew" "install it from https://brew.sh" have brew
   check "GitHub is reachable" "check the network, VPN or proxy" \
     curl -fsSI --max-time 10 https://github.com
@@ -120,7 +137,7 @@ checklist() {
     echo "The checklist asks questions; run ./setup.sh checklist in a terminal." >&2
     return 1
   fi
-  confirm "1Password > Settings > Developer > Integrate with 1Password CLI is on?"
+  confirm "1Password is signed in, and Settings > Developer > Integrate with 1Password CLI is on?"
   confirm "IT allows the apps in the Brewfile and personal config files?"
   confirm "IT allows Claude Code on work code, and you know which account to use?"
   confirm "You have your work email and SSH public key (from 1Password) ready to paste?"
@@ -471,7 +488,7 @@ main() {
   have brew || load_brew || true
   if [ "$only_checklist" = 1 ] || [ ! -e "$STATE/checklist-passed" ]; then
     if ! checklist && [ "$DRY_RUN" = 0 ]; then
-      echo "Nothing was changed. Finish the checklist, then re-run." >&2
+      echo "Setup has not started. Finish the checklist, then re-run." >&2
       exit 1
     fi
     if [ "$only_checklist" = 1 ] && [ -z "$steps" ]; then exit 0; fi

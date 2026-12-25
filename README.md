@@ -6,10 +6,10 @@ Sets up a Mac with Homebrew and plain config files, for machines where Nix isn't
 
 ### 1. Checklist
 
-`setup.sh` changes nothing until this list has passed once. It checks what it can and asks about the rest.
+`setup.sh` changes nothing until this list has passed once, except that it installs Homebrew if you say yes. It checks what it can and asks about the rest.
 
 - [ ] Your account is an admin, and GitHub is reachable.
-- [ ] [Homebrew](https://brew.sh) is installed.
+- [ ] [Homebrew](https://brew.sh) is installed. If not, the script offers to install it. Answer no if your company provides its own.
 - [ ] 1Password is installed (`brew install --cask 1password`) and signed in.
 - [ ] In 1Password, **Settings → Developer**: **Use the SSH agent** and **Integrate with 1Password CLI** are on.
 - [ ] IT allows the apps in the `Brewfile`, personal config files, and Claude Code on work code. You know which Claude account to use.
@@ -25,9 +25,22 @@ cd ~/Workspaces/dotbrew
 ./setup.sh
 ```
 
-It asks for your git details at the start and your password for Touch ID at the end. Run single steps with `./setup.sh brew dotfiles`; `./setup.sh --help` lists them. Re-running is safe: it only adds what is missing.
+It asks for your git details at the start and your password for Touch ID at the end. Run single steps with `./setup.sh brew dotfiles`; `./setup.sh --help` lists them. A re-run adds missing packages and config links. It also applies the macOS preferences and default apps again, and may move Node 24 and Yarn to newer releases.
 
 Keep the clone where it is, because the config files are links into it.
+
+#### Shortcut
+
+This clones the repo to `~/Workspaces/dotbrew`, or updates it there, then starts `setup.sh`, checklist included:
+
+```sh
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/nigelng/dotbrew/main/install.sh)"
+```
+
+The shortcut runs code you haven't read, and some company security tools block that, so prefer the clone above on a managed Mac.
+
+- An existing clone must be on `main`. If it has local changes, it is used as it is, without updating.
+- Add `-- --dry-run` at the end to preview. This needs Homebrew, and clones the repo if it isn't there yet, but never updates an existing clone.
 
 ### 3. Afterwards
 
@@ -53,7 +66,7 @@ This updates the outdated packages in the `Brewfile`, adds any that are missing,
 
 ## What it won't do
 
-- Uninstall anything, or upgrade anything unless you run `./setup.sh upgrade`.
+- Uninstall anything, or upgrade Brewfile packages, yazi add-ons or nng-kit plugins unless you run `./setup.sh upgrade`. Node 24 and Yarn may move to newer releases on a re-run.
 - Touch apps that are already in `/Applications`, such as those installed by IT.
 - Change hostname, firewall, OS updates, lock screen or browser policies. On a managed Mac those belong to IT.
 
@@ -65,7 +78,7 @@ Replaced files go to `~/.local/state/dotbrew/backup/`.
 | --- | --- |
 | Packages, apps, fonts | `Brewfile` |
 | Default apps for file types | `step_openwith` in `setup.sh` |
-| Rex theme, font and layout | `config/rex-settings.tsv` |
+| Rex theme, font and layout | `config/rex-settings.tsv`. Only settings not yet set in Rex are written. To apply one again, run `defaults delete com.superlogical.rex <key>`, then `./setup.sh rex`. |
 | Shared config | `home/`, which mirrors `$HOME` |
 | Private or work-only shell lines | `~/.zshrc`, below the dotbrew line |
 | Git name, email, signing key | `~/.gitconfig` |

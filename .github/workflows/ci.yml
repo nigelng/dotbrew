@@ -14,10 +14,11 @@ jobs:
         with:
           persist-credentials: false
       - run: command -v shellcheck || brew install shellcheck
-      - run: shellcheck setup.sh tests/*.sh home/.local/bin/fview
+      - run: shellcheck install.sh setup.sh tests/*.sh home/.local/bin/fview
       - run: for f in home/.config/zsh/*.zsh; do zsh -n "$f"; done
       - run: tests/check-pii.sh
       - run: tests/test-setup.sh
+      - run: tests/test-install.sh
       - name: Every Brewfile entry still exists
         run: |
           brew bundle list --formula --file Brewfile | xargs brew info --formula >/dev/null
