@@ -74,7 +74,7 @@ done
 rm "$HOME/bin/claude"
 out=$(PATH="$HOME/bin:/usr/bin:/bin:/usr/sbin:/sbin" /bin/bash "$repo/setup.sh" --dry-run 2>&1) ||
   fail "dry run on a bare Mac: $out"
-grep -q '^==> touchid' <<<"$out" || fail "plain run did not reach the last step"
+grep -q '^==> gitlab' <<<"$out" || fail "plain run did not reach the last step"
 grep -q '^==> upgrade' <<<"$out" && fail "plain run includes upgrade"
 
 printf '#!/bin/bash\necho "duti $*"\n' >"$HOME/bin/duti"
@@ -98,6 +98,24 @@ grep -qx 'defaults write com.superlogical.rex Workspace.terminalFontName -string
 grep -qx 'defaults write com.superlogical.rex Workspace.terminalFontPointSize -float 15' <<<"$out" || fail "Rex font size not set"
 grep -q 'Workspace.darkThemeID' <<<"$out" && fail "overwrote a chosen Rex theme"
 awk -F'\t' '!/^#/ && (NF != 3 || $2 !~ /^(string|bool|int|float)$/) {bad = 1} END {exit bad}' "$repo/config/rex-settings.tsv" || fail "malformed rex-settings.tsv"
+
+# gitlab: optional. Signs in only after a yes, and not when already signed in.
+cat >"$HOME/bin/glab" <<'EOF'
+#!/bin/bash
+case "$*" in
+  "auth status") [ -n "${SIGNED_IN:-}" ] ;;
+  "auth login") echo "glab login"; [ -z "${LOGIN_FAILS:-}" ] ;;
+esac
+EOF
+chmod +x "$HOME/bin/glab"
+gitlab() { PATH="$HOME/bin:$PATH" /bin/bash "$repo/setup.sh" gitlab 2>&1; }
+out=$(echo n | gitlab) || fail "gitlab: skipping counts as a failure"
+grep -q 'glab login' <<<"$out" && fail "gitlab: signed in without a yes"
+out=$(gitlab </dev/null) || fail "gitlab: no answer counts as a failure"
+grep -q 'glab login' <<<"$out" && fail "gitlab: no answer taken as yes"
+grep -qx 'glab login' <<<"$(echo y | gitlab)" || fail "gitlab: yes was ignored"
+grep -q 'did not finish' <<<"$(echo y | LOGIN_FAILS=1 gitlab)" || fail "gitlab: failed sign-in not reported"
+grep -q 'already signed in' <<<"$(echo y | SIGNED_IN=1 gitlab)" || fail "gitlab: asked again"
 
 /bin/bash "$repo/setup.sh" nope >/dev/null 2>&1 && fail "unknown step accepted"
 echo "ok"

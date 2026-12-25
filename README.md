@@ -25,7 +25,7 @@ cd ~/Workspaces/dotbrew
 ./setup.sh
 ```
 
-It asks for your git details at the start and your password for Touch ID at the end. Run single steps with `./setup.sh brew dotfiles`; `./setup.sh --help` lists them. A re-run adds missing packages and config links. It also applies the macOS preferences and default apps again, and may move Node 24 and Yarn to newer releases.
+It asks for your git details at the start and your password for Touch ID near the end. Homebrew may also ask for it, for example to install Google Drive. Run single steps with `./setup.sh brew dotfiles`; `./setup.sh --help` lists them. A re-run adds missing packages and config links. It also applies the macOS preferences and default apps again, and may move Node 24 and Yarn to newer releases.
 
 Keep the clone where it is, because the config files are links into it.
 
@@ -44,7 +44,9 @@ The shortcut runs code you haven't read, and some company security tools block t
 
 ### 3. Afterwards
 
-Open Rex, run `claude` and `gh auth login` to sign in, then log out and in for the keyboard and trackpad settings.
+Open Rex, run `claude` to sign in, then log out and in for the keyboard and trackpad settings.
+
+Optional: setup ends by offering to sign in to GitLab with `glab`, which asks for your GitLab address. If you skipped it, run `./setup.sh gitlab`. Add your SSH public key to your GitLab profile for both authentication and signing, so your commits show as verified.
 
 ## Shortcuts
 
