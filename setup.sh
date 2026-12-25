@@ -89,7 +89,7 @@ confirm() {
   esac
 }
 
-is_admin() { id -Gn | tr ' ' '\n' | grep -qx admin; }
+is_admin() { grep -qE '(^| )admin( |$)' <<<"$(id -Gn)"; }
 op_agent_on() {
   local rc=0
   SSH_AUTH_SOCK="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock" \
@@ -271,7 +271,7 @@ step_claude() {
     warn "claude is missing; run the brew step first"
     return 0
   fi
-  if ! claude plugin marketplace list 2>/dev/null | grep -q nng-kit; then
+  if ! grep -q nng-kit <<<"$(claude plugin marketplace list 2>/dev/null)"; then
     run claude plugin marketplace add nigelng/nng-kit || {
       warn "could not add nng-kit (network, or managed Claude settings)"
       return 0
