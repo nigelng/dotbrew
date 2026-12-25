@@ -124,11 +124,15 @@ offer_brew() {
   fi
 }
 
+# offer_1password <path of the app>
 offer_1password() {
   info "1Password is missing. If your company provides it, answer no and use that."
   ask_yes "Install 1Password now with Homebrew?" || return 0
   if brew install --cask 1password; then
-    info "Open 1Password, sign in, and in Settings > Developer turn on"
+    if ask_yes "Open 1Password now?"; then
+      open "$1" || info "could not open it; open 1Password yourself"
+    fi
+    info "In 1Password, sign in, and in Settings > Developer turn on"
     info "'Use the SSH agent' and 'Integrate with 1Password CLI'."
     read -r -p "    Press Return when that is done. " || true
   else
@@ -145,7 +149,7 @@ checklist() {
   check "Homebrew" "install it from https://brew.sh" have brew
   check "GitHub is reachable" "check the network, VPN or proxy" \
     curl -fsSI --max-time 10 https://github.com
-  if [ "$DRY_RUN" = 0 ] && [ ! -d "$op_app" ] && have brew; then offer_1password; fi
+  if [ "$DRY_RUN" = 0 ] && [ ! -d "$op_app" ] && have brew; then offer_1password "$op_app"; fi
   check "1Password app" "brew install --cask 1password, then sign in" test -d "$op_app"
   check "1Password SSH agent" "1Password > Settings > Developer > Use the SSH agent" op_agent_on
   if [ "$DRY_RUN" = 0 ] && [ ! -t 0 ]; then

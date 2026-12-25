@@ -10,7 +10,7 @@ Sets up a Mac with Homebrew and plain config files, for machines where Nix isn't
 
 - [ ] Your account is an admin, and GitHub is reachable.
 - [ ] [Homebrew](https://brew.sh) is installed. If not, the script offers to install it. Answer no if your company provides its own.
-- [ ] 1Password is installed and signed in. If it isn't installed, the script offers to install it with Homebrew. Answer no if your company provides it.
+- [ ] 1Password is installed and signed in. If it isn't installed, the script offers to install it with Homebrew and open it. Answer no if your company provides it.
 - [ ] In 1Password, **Settings → Developer**: **Use the SSH agent** and **Integrate with 1Password CLI** are on.
 - [ ] IT allows the apps in the `Brewfile`, personal config files, and Claude Code on work code. You know which Claude account to use.
 - [ ] Your work email and SSH public key are ready to paste.
