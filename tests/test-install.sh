@@ -41,4 +41,40 @@ echo keep >"$clone/file"
 out=$(install) && fail "accepted a folder that is not dotbrew"
 grep -q 'not a clone' <<<"$out" || fail "unclear error: $out"
 [ "$(cat "$clone/file")" = keep ] || fail "touched someone else's folder"
+# Homebrew missing: a stub curl serves an installer that creates a stub brew.
+rm -rf "$clone"
+mkdir -p "$tmp/bare" "$tmp/brewbin"
+cat >"$tmp/bare/curl" <<EOF
+#!/bin/bash
+case "\$*" in *Homebrew/install*) ;; *) exit 0 ;; esac
+[ -z "\${NO_DOWNLOAD:-}" ] || exit 22
+echo 'cp "$tmp/new-brew" "$tmp/brewbin/brew"'
+EOF
+cat >"$tmp/new-brew" <<EOF
+#!/bin/bash
+[ "\$1" != shellenv ] || echo 'export PATH="$tmp/brewbin:\$PATH"'
+EOF
+chmod +x "$tmp/bare/curl" "$tmp/new-brew"
+export PATH="$tmp/bare:/usr/bin:/bin:/usr/sbin:/sbin" DOTBREW_BREW_PATHS="$tmp/brewbin/brew"
+
+out=$(echo n | install) && fail "went on without Homebrew"
+grep -q 'https://brew.sh' <<<"$out" || fail "no instructions after answering no"
+out=$(install </dev/null) && fail "no answer was taken as yes"
+out=$(echo y | install --dry-run) && fail "dry run went on without Homebrew"
+out=$(echo y | NO_DOWNLOAD=1 install) && fail "ignored a failed download"
+grep -q 'could not download' <<<"$out" || fail "unclear download error: $out"
+[ ! -e "$tmp/brewbin/brew" ] && [ ! -e "$clone" ] || fail "changed something without a yes"
+out=$(echo y | install) || fail "install after yes: $out"
+grep -qx 'v3 args:' <<<"$out" || fail "setup did not start after installing Homebrew"
+
+# setup.sh makes the same offer in its checklist. Without a terminal it stops
+# there, which is far enough to see the result.
+rm "$tmp/brewbin/brew"
+checklist() { /bin/bash "$repo/setup.sh" "$@" checklist 2>&1 || true; }
+grep -q '\[todo\] Homebrew' <<<"$(echo n | checklist)" || fail "checklist: no was ignored"
+grep -q '\[todo\] Homebrew' <<<"$(echo y | checklist --dry-run)" || fail "checklist: dry run"
+grep -q '\[todo\] Homebrew' <<<"$(echo y | NO_DOWNLOAD=1 checklist)" || fail "checklist: failed download"
+[ ! -e "$tmp/brewbin/brew" ] || fail "checklist installed Homebrew without a yes"
+grep -q '\[ok\]   Homebrew' <<<"$(echo y | checklist)" || fail "checklist: Homebrew not picked up"
+[ ! -e "$HOME/.local/state/dotbrew/checklist-passed" ] || fail "checklist passed without its questions"
 echo "ok"
