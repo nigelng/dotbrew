@@ -22,14 +22,48 @@ mkdir -p "$HOME" "$tmp/bin"
 printf '#!/bin/bash\n' >"$tmp/bin/brew"
 chmod +x "$tmp/bin/brew"
 export PATH="$tmp/bin:$PATH"
-git init -q "$DOTBREW_URL"
+git init -q -b main "$DOTBREW_URL"
 
 release v1
 grep -qx 'v1 args:--dry-run brew' <<<"$(install --dry-run brew)" || fail "fresh install"
 release v2
 grep -qx 'v2 args:' <<<"$(install)" || fail "existing clone not updated"
 
+# A dry run leaves an existing clone alone but still starts setup.sh.
 release v3
+head=$(git -C "$clone" rev-parse HEAD)
+for flag in --dry-run -n; do
+  out=$(install "$flag" brew)
+  grep -qx "v2 args:$flag brew" <<<"$out" || fail "$flag: setup did not start: $out"
+  grep -q 'was not updated' <<<"$out" || fail "$flag: no notice"
+  [ "$(git -C "$clone" rev-parse HEAD)" = "$head" ] || fail "$flag updated the clone"
+done
+
+# The same repo, spelled with or without .git or a slash, or over SSH.
+origin() { git -C "$clone" remote set-url origin "$1"; }
+origin "$DOTBREW_URL.git/"
+grep -qx 'v2 args:-n' <<<"$(install -n)" || fail "origin differing by .git refused"
+for url in git@github.com:o/r git@github.com:o/r.git https://github.com/o/r; do
+  origin "$url"
+  out=$(DOTBREW_URL=https://github.com/o/r.git install -n) || fail "refused $url: $out"
+done
+for url in git@example.com:o/r ssh://git@github.com/o/r https://github.com/o/r2; do
+  origin "$url"
+  out=$(DOTBREW_URL=https://github.com/o/r.git install -n) && fail "accepted $url"
+done
+origin "$DOTBREW_URL"
+
+# Another branch may be someone else's code: neither update nor run it.
+git -C "$clone" switch -qc other
+out=$(install) && fail "ran a clone on another branch"
+grep -q 'not on main' <<<"$out" || fail "unclear branch error: $out"
+grep -q 'args:' <<<"$out" && fail "ran setup.sh from another branch"
+out=$(install --dry-run) && fail "dry run ran a clone on another branch"
+git -C "$clone" switch -q --detach
+out=$(install) && fail "ran a detached clone"
+grep -q 'not on main' <<<"$out" || fail "unclear detached error: $out"
+git -C "$clone" switch -q main
+
 echo 'echo mine' >"$clone/setup.sh"
 out=$(install)
 grep -q 'has local changes' <<<"$out" || fail "no notice about local changes"

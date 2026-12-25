@@ -21,10 +21,23 @@ have_brew() {
   return 1
 }
 
+dry_run() {
+  case " $* " in *" --dry-run "* | *" -n "*) return 0 ;; esac
+  return 1
+}
+
+# One spelling for an origin URL: no trailing slash or .git, GitHub SSH as HTTPS.
+norm_url() {
+  local u=${1%/}
+  u=${u%.git}
+  case $u in git@github.com:*) u=https://github.com/${u#git@github.com:} ;; esac
+  printf '%s' "$u"
+}
+
 # Same offer as in setup.sh, needed here because git comes with Homebrew.
 offer_brew() {
   local answer script
-  case " $* " in *" --dry-run "* | *" -n "*) return 0 ;; esac
+  if dry_run "$@"; then return 0; fi
   echo "Homebrew is missing. If your company provides its own, answer no and use that."
   read -r -p "Install Homebrew now with its official installer? [y/N] " answer || answer=
   case $answer in y | Y | yes) ;; *) return 0 ;; esac
@@ -42,12 +55,18 @@ main() {
 
   if [ ! -e "$DIR" ]; then
     git clone "$URL" "$DIR" || die "could not clone $URL"
-  elif [ "$(git -C "$DIR" config --get remote.origin.url 2>/dev/null)" != "$URL" ]; then
+  elif [ "$(norm_url "$(git -C "$DIR" config --get remote.origin.url 2>/dev/null)")" != "$(norm_url "$URL")" ]; then
     die "$DIR exists but is not a clone of $URL. Move it, or set DOTBREW_DIR."
+  elif [ "$(git -C "$DIR" symbolic-ref -q HEAD)" != refs/heads/main ]; then
+    die "$DIR is not on main. Run 'git switch main' there, or run its setup.sh directly."
+  elif dry_run "$@"; then
+    # Config files in $HOME link into the clone, so a pull would change them.
+    echo "dotbrew: dry run, so $DIR was not updated."
   elif [ -n "$(git -C "$DIR" status --porcelain)" ]; then
     echo "dotbrew: $DIR has local changes, so it was not updated."
   else
-    git -C "$DIR" pull --ff-only || die "could not update $DIR. Fix it there, or run its setup.sh."
+    git -C "$DIR" pull --ff-only origin main ||
+      die "could not update $DIR. Fix it there, or run its setup.sh."
   fi
   exec /bin/bash "$DIR/setup.sh" "$@"
 }
