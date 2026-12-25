@@ -33,9 +33,17 @@ Keep the clone where it is, because the config files are links into it.
 
 Open Rex, run `claude` and `gh auth login` to sign in, then log out and in for the keyboard and trackpad settings.
 
+## Upgrade
+
+```sh
+./setup.sh upgrade
+```
+
+This updates the outdated packages in the `Brewfile`, adds any that are missing, and updates the nng-kit plugins. It never runs as part of a plain `./setup.sh`. Quit Claude Code first, because its own package may be replaced. Apps that update themselves, such as 1Password and Rex, are left to do so.
+
 ## What it won't do
 
-- Uninstall or upgrade anything. Upgrade with `brew upgrade`.
+- Uninstall anything, or upgrade anything unless you run `./setup.sh upgrade`.
 - Touch apps that are already in `/Applications`, such as those installed by IT.
 - Change hostname, firewall, OS updates, lock screen or browser policies. On a managed Mac those belong to IT.
 
