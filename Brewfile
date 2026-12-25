@@ -29,6 +29,13 @@ brew "tlrc"
 brew "wget"
 brew "yazi"
 
+# File previews in yazi and fview
+brew "chafa"
+brew "ffmpeg"
+brew "imagemagick"
+brew "poppler"
+brew "resvg"
+
 # Dev (Node, Yarn and Python come from fnm, corepack and uv: see setup.sh)
 brew "actionlint"
 brew "fnm"

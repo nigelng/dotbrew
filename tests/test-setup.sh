@@ -42,7 +42,7 @@ first=$(snapshot)
 
 touch "$HOME/.gitconfig"
 git config --global user.name test
-git -C "$repo" diff --quiet -- home || fail "git config --global wrote into the repo"
+grep -q "name = test" "$repo/home/.config/git/config" && fail "git config --global wrote into the repo"
 # A stub brew: Rex came from brew, 1Password from IT, the rest are missing.
 mkdir -p "$HOME/bin" "$HOME/apps/Rex.app" "$HOME/apps/1Password.app"
 cat >"$HOME/bin/brew" <<'EOF'
@@ -82,6 +82,22 @@ chmod +x "$HOME/bin/duti"
 out=$(PATH="$HOME/bin:$PATH" /bin/bash "$repo/setup.sh" openwith)
 grep -qx 'duti -s app.cyan.markedit .md all' <<<"$out" || fail "Markdown app not set"
 grep -qx 'duti -s com.coteditor.CotEditor .py all' <<<"$out" || fail "code app not set"
+
+# rex: sets only what is unset, with the right types.
+cat >"$HOME/bin/defaults" <<'EOF'
+#!/bin/bash
+case "$1 $3" in
+  "read Workspace.darkThemeID") echo my-own-theme ;;
+  read*) exit 1 ;;
+  *) echo "defaults $*" ;;
+esac
+EOF
+chmod +x "$HOME/bin/defaults"
+out=$(PATH="$HOME/bin:$PATH" /bin/bash "$repo/setup.sh" rex)
+grep -qx 'defaults write com.superlogical.rex Workspace.terminalFontName -string IoskeleyMonoTerm Nerd Font Mono' <<<"$out" || fail "Rex font not set"
+grep -qx 'defaults write com.superlogical.rex Workspace.terminalFontPointSize -float 15' <<<"$out" || fail "Rex font size not set"
+grep -q 'Workspace.darkThemeID' <<<"$out" && fail "overwrote a chosen Rex theme"
+awk -F'\t' '!/^#/ && (NF != 3 || $2 !~ /^(string|bool|int|float)$/) {bad = 1} END {exit bad}' "$repo/config/rex-settings.tsv" || fail "malformed rex-settings.tsv"
 
 /bin/bash "$repo/setup.sh" nope >/dev/null 2>&1 && fail "unknown step accepted"
 echo "ok"

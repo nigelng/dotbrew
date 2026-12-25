@@ -5,7 +5,7 @@
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-ALL_STEPS="identity brew dotfiles runtimes claude openwith macos touchid"
+ALL_STEPS="identity brew dotfiles runtimes claude openwith rex macos touchid"
 # Runs only when named.
 OPT_IN_STEPS="upgrade"
 KIT_PLUGINS="lifecycle relay next-steps"
@@ -29,14 +29,15 @@ Steps (default: all, in this order):
   identity  ask for git name, email and signing key (saved in ~/.gitconfig)
   brew      install the Brewfile, skipping apps that are already installed
   dotfiles  link home/ into \$HOME and hook ~/.zshrc and ~/.ssh/config
-  runtimes  Node $NODE_VERSION and Yarn (fnm, corepack), Python $PYTHON_VERSION (uv), yazi theme
+  runtimes  Node $NODE_VERSION and Yarn (fnm, corepack), Python $PYTHON_VERSION (uv), yazi add-ons
   claude    nng-kit plugins for Claude Code
   openwith  open Markdown in MarkEdit and code files in CotEditor
-  macos     Finder, Dock, keyboard, trackpad and Rex font preferences
+  rex       Rex theme, font, tabs and other settings that are not set yet
+  macos     Finder, Dock, keyboard, trackpad and screenshot preferences
   touchid   Touch ID for sudo (asks for your password)
 
 Only when named:
-  upgrade   update the Brewfile packages and the nng-kit plugins
+  upgrade   update the Brewfile packages, yazi add-ons and nng-kit plugins
 EOF
 }
 
@@ -166,6 +167,8 @@ step_upgrade() {
   # Without --no-upgrade, brew bundle also upgrades what is outdated. Apps that
   # update themselves (auto_updates casks) are left to do so.
   brew_bundle
+  # yazi add-ons follow yazi, which can break older ones.
+  if usable ya; then run ya pkg upgrade || warn "yazi add-ons did not update"; fi
   if ! usable claude; then
     warn "claude is missing; plugins not updated"
     return 0
@@ -275,6 +278,7 @@ step_identity() {
 }
 
 step_runtimes() {
+  local pkg
   if usable fnm; then
     { run fnm install --corepack-enabled "$NODE_VERSION" &&
       run fnm default "$NODE_VERSION" &&
@@ -290,8 +294,11 @@ step_runtimes() {
   else
     warn "uv is missing; run the brew step first"
   fi
-  if usable ya && [ ! -d "$HOME/.config/yazi/flavors/catppuccin-mocha.yazi" ]; then
-    run ya pkg add yazi-rs/flavors:catppuccin-mocha || warn "yazi theme install failed"
+  if usable ya; then
+    for pkg in flavors:catppuccin-mocha plugins:git plugins:piper; do
+      [ -d "$HOME/.config/yazi/${pkg%%:*}/${pkg#*:}.yazi" ] ||
+        run ya pkg add "yazi-rs/$pkg" || warn "yazi $pkg install failed"
+    done
   fi
 }
 
@@ -353,6 +360,16 @@ step_openwith() {
 # A preference that a management profile forces is ignored by macOS, not broken.
 pref() { run defaults write "$@" || warn "could not set $1 $2"; }
 
+step_rex() {
+  local domain=com.superlogical.rex key type value
+  while IFS=$'\t' read -r key type value; do
+    case $key in '' | '#'*) continue ;; esac
+    # Keep whatever was chosen in Rex itself.
+    defaults read "$domain" "$key" >/dev/null 2>&1 || pref "$domain" "$key" "-$type" "$value"
+  done <"$REPO/config/rex-settings.tsv"
+  info "if Rex is open, quit and reopen it"
+}
+
 step_macos() {
   local d
   pref NSGlobalDomain NSNavPanelExpandedStateForSaveMode -bool true
@@ -391,11 +408,6 @@ step_macos() {
   run mkdir -p "$HOME/Desktop/Screenshots"
   pref com.apple.screencapture location -string "$HOME/Desktop/Screenshots"
   pref com.apple.screencapture type -string png
-
-  if ! defaults read com.superlogical.rex Workspace.terminalFontName >/dev/null 2>&1; then
-    pref com.superlogical.rex Workspace.terminalFontName -string "IoskeleyMonoTerm Nerd Font Mono"
-    pref com.superlogical.rex Workspace.terminalFontPointSize -int 15
-  fi
 
   run killall Dock Finder SystemUIServer || true
   info "keyboard and trackpad changes apply after you log out and in"

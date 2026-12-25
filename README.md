@@ -33,13 +33,23 @@ Keep the clone where it is, because the config files are links into it.
 
 Open Rex, run `claude` and `gh auth login` to sign in, then log out and in for the keyboard and trackpad settings.
 
+## Shortcuts
+
+| Where | Keys | Does |
+| --- | --- | --- |
+| Rex | `cmd+shift+d` | Dev layout: lazygit, terminal and yazi floats |
+| Rex | `cmd+shift+g` / `t` / `e` | Toggle lazygit / terminal / yazi |
+| Rex | `cmd+shift+o`, or `browse` in zsh | Find files with previews |
+| lazygit | `ctrl+v` | View the selected file |
+| Neovim | `space g g`, `space -` | lazygit, yazi |
+
 ## Upgrade
 
 ```sh
 ./setup.sh upgrade
 ```
 
-This updates the outdated packages in the `Brewfile`, adds any that are missing, and updates the nng-kit plugins. It never runs as part of a plain `./setup.sh`. Quit Claude Code first, because its own package may be replaced. Apps that update themselves, such as 1Password and Rex, are left to do so.
+This updates the outdated packages in the `Brewfile`, adds any that are missing, and updates the yazi add-ons and nng-kit plugins. It never runs as part of a plain `./setup.sh`. Quit Claude Code first, because its own package may be replaced. Apps that update themselves, such as 1Password and Rex, are left to do so.
 
 ## What it won't do
 
@@ -55,6 +65,7 @@ Replaced files go to `~/.local/state/dotbrew/backup/`.
 | --- | --- |
 | Packages, apps, fonts | `Brewfile` |
 | Default apps for file types | `step_openwith` in `setup.sh` |
+| Rex theme, font and layout | `config/rex-settings.tsv` |
 | Shared config | `home/`, which mirrors `$HOME` |
 | Private or work-only shell lines | `~/.zshrc`, below the dotbrew line |
 | Git name, email, signing key | `~/.gitconfig` |

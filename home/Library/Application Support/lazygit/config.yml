@@ -18,3 +18,20 @@ gui:
 git:
   diffRenderers:
     - command: delta --{{colorScheme}} --paging=never
+# ctrl+v views the selected file: in a new Rex tab, or its default app outside
+# Rex. In a commit's file list it shows the file as of that commit.
+customCommands:
+  - key: <c-v>
+    context: files
+    output: none
+    command: >-
+      if [ -n "$REX_BLOCK" ];
+      then rex window new view --cwd "$PWD" -- "$HOME/.local/bin/fview" --pager {{.SelectedPath | quote}};
+      else "$HOME/.local/bin/fview" --open {{.SelectedPath | quote}}; fi
+  - key: <c-v>
+    context: commitFiles
+    output: none
+    command: >-
+      if [ -n "$REX_BLOCK" ];
+      then rex window new view --cwd "$PWD" -- "$HOME/.local/bin/fview" --pager --rev {{.SelectedCommit.Hash}} {{.SelectedPath | quote}};
+      else "$HOME/.local/bin/fview" --open --rev {{.SelectedCommit.Hash}} {{.SelectedPath | quote}}; fi
