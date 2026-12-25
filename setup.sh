@@ -47,6 +47,8 @@ warn() {
   WARNINGS=$((WARNINGS + 1))
 }
 have() { command -v "$1" >/dev/null 2>&1; }
+# In a dry run, count tools an earlier step would have installed as present.
+usable() { [ "$DRY_RUN" = 1 ] || have "$1"; }
 
 run() {
   if [ "$DRY_RUN" = 1 ]; then
@@ -164,7 +166,7 @@ step_upgrade() {
   # Without --no-upgrade, brew bundle also upgrades what is outdated. Apps that
   # update themselves (auto_updates casks) are left to do so.
   brew_bundle
-  if ! have claude; then
+  if ! usable claude; then
     warn "claude is missing; plugins not updated"
     return 0
   fi
@@ -273,7 +275,7 @@ step_identity() {
 }
 
 step_runtimes() {
-  if have fnm; then
+  if usable fnm; then
     { run fnm install --corepack-enabled "$NODE_VERSION" &&
       run fnm default "$NODE_VERSION" &&
       run env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
@@ -282,20 +284,20 @@ step_runtimes() {
   else
     warn "fnm is missing; run the brew step first"
   fi
-  if have uv; then
+  if usable uv; then
     run uv python install --default --preview-features python-install-default "$PYTHON_VERSION" ||
       warn "Python install failed"
   else
     warn "uv is missing; run the brew step first"
   fi
-  if have ya && [ ! -d "$HOME/.config/yazi/flavors/catppuccin-mocha.yazi" ]; then
+  if usable ya && [ ! -d "$HOME/.config/yazi/flavors/catppuccin-mocha.yazi" ]; then
     run ya pkg add yazi-rs/flavors:catppuccin-mocha || warn "yazi theme install failed"
   fi
 }
 
 step_claude() {
   local plugin
-  if ! have claude; then
+  if ! usable claude; then
     warn "claude is missing; run the brew step first"
     return 0
   fi
@@ -330,7 +332,7 @@ open_with() {
 
 step_openwith() {
   local app lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-  if ! have duti && [ "$DRY_RUN" = 0 ]; then
+  if ! usable duti; then
     warn "duti is missing; run the brew step first"
     return 0
   fi

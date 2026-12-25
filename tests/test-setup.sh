@@ -69,8 +69,11 @@ for plugin in lifecycle relay next-steps; do
   grep -qx "claude plugin update $plugin@nng-kit" <<<"$out" || fail "$plugin not updated"
 done
 
-# Opt-in: a plain run must not include it.
-out=$(PATH="$HOME/bin:$PATH" /bin/bash "$repo/setup.sh" --dry-run)
+# A dry run on a bare Mac (no tools yet) previews every step without warnings,
+# and leaves out the opt-in upgrade.
+rm "$HOME/bin/claude"
+out=$(PATH="$HOME/bin:/usr/bin:/bin:/usr/sbin:/sbin" /bin/bash "$repo/setup.sh" --dry-run 2>&1) ||
+  fail "dry run on a bare Mac: $out"
 grep -q '^==> touchid' <<<"$out" || fail "plain run did not reach the last step"
 grep -q '^==> upgrade' <<<"$out" && fail "plain run includes upgrade"
 
