@@ -37,6 +37,9 @@ brew "shellcheck"
 brew "uv"
 brew "watchman"
 
+# Default apps for file types
+brew "duti"
+
 # Touch ID for sudo inside Rex
 brew "pam-reattach"
 

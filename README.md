@@ -4,24 +4,34 @@ Sets up a Mac with Homebrew and plain config files, for machines where Nix isn't
 
 ## Use
 
-Install [Homebrew](https://brew.sh), then:
+### 1. Checklist
+
+`setup.sh` changes nothing until this list has passed once. It checks what it can and asks about the rest.
+
+- [ ] Your account is an admin, and GitHub is reachable.
+- [ ] [Homebrew](https://brew.sh) is installed.
+- [ ] 1Password is installed (`brew install --cask 1password`) and signed in.
+- [ ] In 1Password, **Settings → Developer**: **Use the SSH agent** and **Integrate with 1Password CLI** are on.
+- [ ] IT allows the apps in the `Brewfile`, personal config files, and Claude Code on work code. You know which Claude account to use.
+- [ ] Your work email and SSH public key are ready to paste.
+
+### 2. Run
 
 ```sh
 git clone https://github.com/nigelng/dotbrew ~/Workspaces/dotbrew
 cd ~/Workspaces/dotbrew
+./setup.sh checklist
 ./setup.sh --dry-run   # see what would change
 ./setup.sh
 ```
 
-Run single steps with `./setup.sh brew dotfiles`; `./setup.sh --help` lists them. Re-running is safe: it only adds what is missing.
+It asks for your git details at the start and your password for Touch ID at the end. Run single steps with `./setup.sh brew dotfiles`; `./setup.sh --help` lists them. Re-running is safe: it only adds what is missing.
 
 Keep the clone where it is, because the config files are links into it.
 
-### By hand, once
+### 3. Afterwards
 
-1. 1Password: turn on **Settings → Developer → Use the SSH agent** and **Integrate with 1Password CLI**.
-2. Run `claude` and `gh auth login` to sign in.
-3. Log out and in for the keyboard and trackpad settings.
+Open Rex, run `claude` and `gh auth login` to sign in, then log out and in for the keyboard and trackpad settings.
 
 ## What it won't do
 
@@ -36,6 +46,7 @@ Replaced files go to `~/.local/state/dotbrew/backup/`.
 | What | Where |
 | --- | --- |
 | Packages, apps, fonts | `Brewfile` |
+| Default apps for file types | `step_openwith` in `setup.sh` |
 | Shared config | `home/`, which mirrors `$HOME` |
 | Private or work-only shell lines | `~/.zshrc`, below the dotbrew line |
 | Git name, email, signing key | `~/.gitconfig` |

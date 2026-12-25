@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs the dotfiles step in a throwaway HOME: links, backups, idempotence.
-# Then the brew step against a stub brew.
+# Then the checklist gate, and the brew and openwith steps against stubs.
 set -euo pipefail
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 HOME=$(cd "$(mktemp -d)" && pwd -P)
@@ -16,6 +16,13 @@ mkdir -p "$HOME/.config/git" "$HOME/.ssh"
 echo 'export FROM_IT=1' >"$HOME/.zshrc"
 echo 'old' >"$HOME/.config/git/config"
 printf 'Host work\n  User someone\n' >"$HOME/.ssh/config"
+
+# Nothing runs until the checklist has passed.
+gated=$(snapshot)
+/bin/bash "$repo/setup.sh" dotfiles </dev/null >/dev/null 2>&1 && fail "ran without the checklist"
+[ "$gated" = "$(snapshot)" ] || fail "changed files before the checklist passed"
+mkdir -p "$HOME/.local/state/dotbrew"
+touch "$HOME/.local/state/dotbrew/checklist-passed"
 
 before=$(snapshot)
 /bin/bash "$repo/setup.sh" --dry-run dotfiles identity macos >/dev/null
@@ -47,6 +54,12 @@ EOF
 chmod +x "$HOME/bin/brew"
 out=$(PATH="$HOME/bin:$PATH" APPS_DIR="$HOME/apps" /bin/bash "$repo/setup.sh" brew)
 printf '%s\n' "$out" | grep -qE '^skip: *1password *$' || fail "wrong casks skipped: $out"
+
+printf '#!/bin/bash\necho "duti $*"\n' >"$HOME/bin/duti"
+chmod +x "$HOME/bin/duti"
+out=$(PATH="$HOME/bin:$PATH" /bin/bash "$repo/setup.sh" openwith)
+printf '%s\n' "$out" | grep -qx 'duti -s app.cyan.markedit .md all' || fail "Markdown app not set"
+printf '%s\n' "$out" | grep -qx 'duti -s com.coteditor.CotEditor .py all' || fail "code app not set"
 
 /bin/bash "$repo/setup.sh" nope >/dev/null 2>&1 && fail "unknown step accepted"
 echo "ok"

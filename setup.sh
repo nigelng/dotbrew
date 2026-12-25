@@ -5,23 +5,30 @@
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-ALL_STEPS="brew dotfiles identity runtimes claude macos touchid"
-BACKUP="$HOME/.local/state/dotbrew/backup/$(date +%Y%m%d-%H%M%S)"
+ALL_STEPS="identity brew dotfiles runtimes claude openwith macos touchid"
+STATE="$HOME/.local/state/dotbrew"
+BACKUP="$STATE/backup/$(date +%Y%m%d-%H%M%S)"
 NODE_VERSION=24
 PYTHON_VERSION=3.14
 DRY_RUN=0
 WARNINGS=0
+TODO=0
 
 usage() {
   cat <<EOF
 usage: ./setup.sh [--dry-run] [step...]
+       ./setup.sh checklist
+
+checklist   what to do by hand first. Nothing else runs until it has passed
+            once; run it by name to go through it again.
 
 Steps (default: all, in this order):
+  identity  ask for git name, email and signing key (saved in ~/.gitconfig)
   brew      install the Brewfile, skipping apps that are already installed
   dotfiles  link home/ into \$HOME and hook ~/.zshrc and ~/.ssh/config
-  identity  ask for git name, email and signing key (saved in ~/.gitconfig)
   runtimes  Node $NODE_VERSION and Yarn (fnm, corepack), Python $PYTHON_VERSION (uv), yazi theme
   claude    nng-kit plugins for Claude Code
+  openwith  open Markdown in MarkEdit and code files in CotEditor
   macos     Finder, Dock, keyboard, trackpad and Rex font preferences
   touchid   Touch ID for sudo (asks for your password)
 EOF
@@ -54,6 +61,68 @@ load_brew() {
     fi
   done
   return 1
+}
+
+# check "label" "how to fix it" command...
+check() {
+  local label=$1 fix=$2
+  shift 2
+  if "$@" >/dev/null 2>&1; then
+    info "[ok]   $label"
+  else
+    info "[todo] $label"
+    info "       $fix"
+    TODO=$((TODO + 1))
+  fi
+}
+
+confirm() {
+  local answer
+  if [ "$DRY_RUN" = 1 ]; then
+    info "[ask]  $1"
+    return 0
+  fi
+  read -r -p "    [ask]  $1 [y/N] " answer || answer=
+  case $answer in
+    y | Y | yes) ;;
+    *) TODO=$((TODO + 1)) ;;
+  esac
+}
+
+is_admin() { id -Gn | tr ' ' '\n' | grep -qx admin; }
+op_agent_on() {
+  local rc=0
+  SSH_AUTH_SOCK="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock" \
+    ssh-add -l || rc=$?
+  [ "$rc" != 2 ] # 2: no agent; 1: agent without keys
+}
+
+checklist() {
+  TODO=0
+  say "checklist"
+  check "admin account" "ask IT for admin rights" is_admin
+  check "Homebrew" "install it from https://brew.sh" have brew
+  check "GitHub is reachable" "check the network, VPN or proxy" \
+    curl -fsSI --max-time 10 https://github.com
+  check "1Password app" "brew install --cask 1password, then sign in" \
+    test -d "${APPS_DIR:-/Applications}/1Password.app"
+  check "1Password SSH agent" "1Password > Settings > Developer > Use the SSH agent" op_agent_on
+  if [ "$DRY_RUN" = 0 ] && [ ! -t 0 ]; then
+    echo "The checklist asks questions; run ./setup.sh checklist in a terminal." >&2
+    return 1
+  fi
+  confirm "1Password > Settings > Developer > Integrate with 1Password CLI is on?"
+  confirm "IT allows the apps in the Brewfile and personal config files?"
+  confirm "IT allows Claude Code on work code, and you know which account to use?"
+  confirm "You have your work email and SSH public key (from 1Password) ready to paste?"
+  if [ "$TODO" != 0 ]; then
+    info "$TODO item(s) left"
+    return 1
+  fi
+  if [ "$DRY_RUN" = 0 ]; then
+    mkdir -p "$STATE"
+    touch "$STATE/checklist-passed"
+  fi
 }
 
 # Casks whose app exists but was not installed by brew (for example by IT).
@@ -223,6 +292,34 @@ step_claude() {
 EOF
 }
 
+open_with() {
+  local bundle=$1 type
+  shift
+  for type in "$@"; do
+    run duti -s "$bundle" "$type" all || warn "could not set the app for $type"
+  done
+}
+
+step_openwith() {
+  local app lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+  if ! have duti && [ "$DRY_RUN" = 0 ]; then
+    warn "duti is missing; run the brew step first"
+    return 0
+  fi
+  # A freshly installed app may not be registered with macOS yet.
+  for app in MarkEdit CotEditor; do
+    if [ -d "/Applications/$app.app" ]; then run "$lsregister" -f "/Applications/$app.app"; fi
+  done
+  open_with app.cyan.markedit net.daringfireball.markdown .md .markdown
+  # No .ts: macOS treats it as MPEG-2 video, so it would capture videos too.
+  # public.unix-executable covers scripts without an extension.
+  open_with com.coteditor.CotEditor \
+    public.unix-executable public.shell-script public.json public.yaml \
+    public.xml public.plain-text \
+    .sh .bash .zsh .py .rb .go .rs .lua .java .kt .js .tsx .css .sql \
+    .yml .toml .ini .conf .txt .diff .patch
+}
+
 # A preference that a management profile forces is ignored by macOS, not broken.
 pref() { run defaults write "$@" || warn "could not set $1 $2"; }
 
@@ -299,7 +396,7 @@ step_touchid() {
 }
 
 main() {
-  local steps="" step
+  local steps="" step only_checklist=0
   while [ $# -gt 0 ]; do
     case $1 in
       -n | --dry-run) DRY_RUN=1 ;;
@@ -307,6 +404,7 @@ main() {
         usage
         exit 0
         ;;
+      checklist) only_checklist=1 ;;
       *)
         case " $ALL_STEPS " in
           *" $1 "*) steps="$steps $1" ;;
@@ -329,12 +427,22 @@ main() {
     exit 1
   fi
   have brew || load_brew || true
+  if [ "$only_checklist" = 1 ] || [ ! -e "$STATE/checklist-passed" ]; then
+    if ! checklist && [ "$DRY_RUN" = 0 ]; then
+      echo "Nothing was changed. Finish the checklist, then re-run." >&2
+      exit 1
+    fi
+    if [ "$only_checklist" = 1 ] && [ -z "$steps" ]; then exit 0; fi
+  fi
   for step in ${steps:-$ALL_STEPS}; do
     say "$step"
     "step_$step"
   done
   say "finished with $WARNINGS warning(s)"
   if [ -d "$BACKUP" ]; then info "replaced files: $BACKUP"; fi
+  if [ -z "$steps" ]; then
+    info "still to do: open Rex, run 'claude' and 'gh auth login' to sign in, then log out and in"
+  fi
   [ "$WARNINGS" = 0 ]
 }
 
