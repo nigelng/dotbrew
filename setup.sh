@@ -5,7 +5,7 @@
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-ALL_STEPS="identity brew dotfiles runtimes claude openwith rex macos touchid"
+ALL_STEPS="identity brew dotfiles runtimes claude openwith rex macos touchid gitlab"
 # Runs only when named.
 OPT_IN_STEPS="upgrade"
 KIT_PLUGINS="lifecycle relay next-steps"
@@ -36,6 +36,7 @@ Steps (default: all, in this order):
   rex       Rex theme, font, tabs and other settings that are not set yet
   macos     Finder, Dock, keyboard, trackpad and screenshot preferences
   touchid   Touch ID for sudo (asks for your password)
+  gitlab    offer to sign in to GitLab; optional, answer no to skip
 
 Only when named:
   upgrade   update the Brewfile packages, yazi add-ons and nng-kit plugins
@@ -473,6 +474,27 @@ step_touchid() {
   rm -f "$tmp"
 }
 
+step_gitlab() {
+  if [ "$DRY_RUN" = 1 ]; then
+    info "would offer to sign in to GitLab"
+    return 0
+  fi
+  if ! have glab; then
+    warn "glab is missing; run the brew step first"
+    return 0
+  fi
+  if glab auth status >/dev/null 2>&1; then
+    info "already signed in"
+    return 0
+  fi
+  # glab asks for the GitLab address, so a company host never lands in this repo.
+  if ask_yes "Sign in to GitLab now? (optional)"; then
+    glab auth login || warn "GitLab sign-in did not finish; try ./setup.sh gitlab"
+  else
+    info "skipped; run ./setup.sh gitlab whenever you want"
+  fi
+}
+
 main() {
   local steps="" step only_checklist=0
   while [ $# -gt 0 ]; do
@@ -519,7 +541,7 @@ main() {
   say "finished with $WARNINGS warning(s)"
   if [ -d "$BACKUP" ]; then info "replaced files: $BACKUP"; fi
   if [ -z "$steps" ]; then
-    info "still to do: open Rex, run 'claude' and 'gh auth login' to sign in, then log out and in"
+    info "still to do: open Rex, run 'claude' to sign in, then log out and in"
   fi
   [ "$WARNINGS" = 0 ]
 }

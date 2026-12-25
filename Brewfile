@@ -15,10 +15,10 @@ brew "zoxide"
 brew "btop"
 brew "coreutils"
 brew "fd"
-brew "gh"
 brew "git"
 brew "git-delta"
 brew "git-lfs"
+brew "glab"
 brew "glow"
 brew "jq"
 brew "lazygit"
@@ -56,6 +56,7 @@ cask "1password-cli"
 cask "claude" # app: Claude.app
 cask "claude-code"
 cask "coteditor" # app: CotEditor.app
+cask "google-drive" # app: Google Drive.app
 cask "markedit" # app: MarkEdit.app
 cask "qlmarkdown" # app: QLMarkdown.app
 cask "rex-app" # app: Rex.app
