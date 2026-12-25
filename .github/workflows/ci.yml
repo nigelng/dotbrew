@@ -1,0 +1,24 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: command -v shellcheck || brew install shellcheck
+      - run: shellcheck setup.sh tests/*.sh
+      - run: for f in home/.config/zsh/*.zsh; do zsh -n "$f"; done
+      - run: tests/check-pii.sh
+      - run: tests/test-setup.sh
+      - name: Every Brewfile entry still exists
+        run: |
+          brew bundle list --formula --file Brewfile | xargs brew info --formula >/dev/null
+          brew bundle list --cask --file Brewfile | xargs brew info --cask >/dev/null

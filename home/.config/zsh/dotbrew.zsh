@@ -1,0 +1,78 @@
+# Shared zsh setup, sourced from the top of ~/.zshrc by setup.sh. Keep
+# work-specific or private lines in ~/.zshrc, below the dotbrew block.
+
+if [[ -z $HOMEBREW_PREFIX ]]; then
+  for _brew in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+    [[ -x $_brew ]] && { eval "$($_brew shellenv)"; break; }
+  done
+  unset _brew
+fi
+path=("$HOME/.local/bin" $path)
+typeset -U path fpath
+
+# direnv first: it may print, and p10k's instant prompt must come after output.
+export DIRENV_LOG_FORMAT=
+(( $+commands[direnv] )) && emulate zsh -c "$(direnv export zsh)"
+
+if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
+  source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
+fi
+
+export EDITOR=nvim VISUAL=nvim MANPAGER='nvim +Man!'
+export EZA_CONFIG_DIR="$HOME/.config/eza"
+export FNM_COREPACK_ENABLED=true
+export FZF_DEFAULT_OPTS='--color=bg+:#313244,bg:#1e1e2e,fg:#cdd6f4,fg+:#cdd6f4,hl:#f38ba8,hl+:#f38ba8,spinner:#f5e0dc,header:#f38ba8,info:#cba6f7,pointer:#f5e0dc,marker:#f5e0dc,prompt:#cba6f7'
+
+HISTSIZE=10000 SAVEHIST=10000
+setopt autocd extended_history share_history hist_ignore_dups hist_ignore_space
+bindkey -e
+
+# zimfw: G* git aliases, completion, terminal titles.
+zstyle ':zim:git' aliases-prefix 'G'
+ZIM_CONFIG_FILE="$HOME/.config/zsh/zimrc"
+ZIM_HOME="$HOME/.local/share/zim"
+_zimfw="$HOMEBREW_PREFIX/opt/zimfw/share/zimfw.zsh"
+if [[ -r $_zimfw ]]; then
+  [[ $ZIM_HOME/init.zsh -nt $ZIM_CONFIG_FILE ]] || source "$_zimfw" init -q
+  [[ -r $ZIM_HOME/init.zsh ]] && source "$ZIM_HOME/init.zsh"
+fi
+unset _zimfw
+
+(( $+commands[fzf] )) && source <(fzf --zsh)
+(( $+commands[zoxide] )) && eval "$(zoxide init zsh)"
+(( $+commands[direnv] )) && eval "$(direnv hook zsh)"
+(( $+commands[fnm] )) && eval "$(fnm env --use-on-cd --shell zsh)"
+(( $+commands[vivid] )) && export LS_COLORS="$(vivid generate catppuccin-mocha)"
+
+if (( $+commands[eza] )); then
+  alias eza='eza --icons auto --git --group-directories-first --header'
+  alias ls=eza ll='eza -l' la='eza -a' lt='eza --tree' lla='eza -la'
+fi
+alias vim=nvim vimdiff='nvim -d' cls=clear wo='cd ~/Workspaces' Gcg='git gc'
+
+# yazi, changing to its last directory on quit.
+y() {
+  local tmp cwd
+  tmp=$(mktemp -t yazi-cwd) || return
+  yazi "$@" --cwd-file="$tmp"
+  cwd=$(<"$tmp")
+  [[ -n $cwd && $cwd != "$PWD" ]] && cd -- "$cwd"
+  rm -f -- "$tmp"
+}
+
+[[ -n $REX_BIN_DIR && -d $REX_BIN_DIR ]] && path=("$REX_BIN_DIR" $path)
+source "$HOME/.config/zsh/rexdev.zsh"
+
+for _f in zsh-autosuggestions zsh-syntax-highlighting zsh-history-substring-search; do
+  [[ -r $HOMEBREW_PREFIX/share/$_f/$_f.zsh ]] && source "$HOMEBREW_PREFIX/share/$_f/$_f.zsh"
+done
+unset _f
+bindkey '^[[A' history-substring-search-up
+bindkey '^[[B' history-substring-search-down
+bindkey '^B' backward-word
+bindkey '^F' forward-word
+
+[[ -r $HOMEBREW_PREFIX/share/powerlevel10k/powerlevel10k.zsh-theme ]] &&
+  source "$HOMEBREW_PREFIX/share/powerlevel10k/powerlevel10k.zsh-theme"
+[[ -r ~/.p10k.zsh ]] && source ~/.p10k.zsh
+true

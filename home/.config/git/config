@@ -1,0 +1,26 @@
+# Shared git settings. Identity and signing live in ~/.gitconfig, which wins.
+[include]
+	path = delta-catppuccin.gitconfig
+[user]
+	useConfigOnly = true
+[init]
+	defaultBranch = main
+[merge]
+	conflictstyle = diff3
+[push]
+	autoSetupRemote = true
+[core]
+	preloadindex = true
+	editor = nvim
+	pager = delta
+[interactive]
+	diffFilter = delta --color-only
+[delta]
+	navigate = true
+	line-numbers = true
+	features = catppuccin-mocha
+[filter "lfs"]
+	clean = git-lfs clean -- %f
+	smudge = git-lfs smudge --skip -- %f
+	process = git-lfs filter-process --skip
+	required = true

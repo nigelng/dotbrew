@@ -1,0 +1,341 @@
+#!/bin/bash
+# Provision a Mac with Homebrew and plain config files (no Nix).
+# Safe to re-run. Never uninstalls anything; replaced files are backed up.
+# Runs on the stock macOS bash 3.2.
+set -euo pipefail
+
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ALL_STEPS="brew dotfiles identity runtimes claude macos touchid"
+BACKUP="$HOME/.local/state/dotbrew/backup/$(date +%Y%m%d-%H%M%S)"
+NODE_VERSION=24
+PYTHON_VERSION=3.14
+DRY_RUN=0
+WARNINGS=0
+
+usage() {
+  cat <<EOF
+usage: ./setup.sh [--dry-run] [step...]
+
+Steps (default: all, in this order):
+  brew      install the Brewfile, skipping apps that are already installed
+  dotfiles  link home/ into \$HOME and hook ~/.zshrc and ~/.ssh/config
+  identity  ask for git name, email and signing key (saved in ~/.gitconfig)
+  runtimes  Node $NODE_VERSION and Yarn (fnm, corepack), Python $PYTHON_VERSION (uv), yazi theme
+  claude    nng-kit plugins for Claude Code
+  macos     Finder, Dock, keyboard, trackpad and Rex font preferences
+  touchid   Touch ID for sudo (asks for your password)
+EOF
+}
+
+say() { printf '\n==> %s\n' "$*"; }
+info() { printf '    %s\n' "$*"; }
+warn() {
+  printf '    warning: %s\n' "$*" >&2
+  WARNINGS=$((WARNINGS + 1))
+}
+have() { command -v "$1" >/dev/null 2>&1; }
+
+run() {
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '    would run:'
+    printf ' %q' "$@"
+    printf '\n'
+  else
+    "$@"
+  fi
+}
+
+load_brew() {
+  local b
+  for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+    if [ -x "$b" ]; then
+      eval "$("$b" shellenv)"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Casks whose app exists but was not installed by brew (for example by IT).
+casks_to_skip() {
+  local installed token app
+  installed=" $(brew list --cask 2>/dev/null | tr '\n' ' ') "
+  sed -nE 's/^cask "([^"]+)" # app: (.+)$/\1|\2/p' "$REPO/Brewfile" |
+    while IFS='|' read -r token app; do
+      case $installed in *" $token "*) continue ;; esac
+      if [ -e "${APPS_DIR:-/Applications}/$app" ]; then printf '%s ' "$token"; fi
+    done
+}
+
+step_brew() {
+  local skip
+  if ! have brew; then
+    echo "Homebrew is missing. Install it from https://brew.sh, then re-run." >&2
+    exit 1
+  fi
+  skip=$(casks_to_skip)
+  [ -z "$skip" ] || info "already installed outside brew, leaving alone: $skip"
+  # --no-upgrade: a re-run only adds what is missing.
+  HOMEBREW_BUNDLE_CASK_SKIP="${HOMEBREW_BUNDLE_CASK_SKIP:-} $skip" \
+    run brew bundle install --no-upgrade --file "$REPO/Brewfile" ||
+    warn "some packages failed (see above); fix or drop them, then re-run"
+}
+
+link_file() {
+  local src=$1 dest=$2
+  if [ -L "$dest" ] && [ "$(readlink "$dest")" = "$src" ]; then return 0; fi
+  if [ -e "$dest" ] || [ -L "$dest" ]; then
+    info "backing up $dest"
+    run mkdir -p "$(dirname "$BACKUP/${dest#"$HOME"/}")"
+    run mv "$dest" "$BACKUP/${dest#"$HOME"/}"
+  fi
+  run mkdir -p "$(dirname "$dest")"
+  run ln -s "$src" "$dest"
+}
+
+# Write stdin to a file only when the file does not exist yet.
+seed_file() {
+  if [ -e "$1" ]; then
+    cat >/dev/null
+  elif [ "$DRY_RUN" = 1 ]; then
+    cat >/dev/null
+    info "would create $1"
+  else
+    mkdir -p "$(dirname "$1")"
+    cat >"$1"
+  fi
+}
+
+step_dotfiles() {
+  local src tmp
+  while IFS= read -r -d '' src; do
+    link_file "$src" "$HOME/${src#"$REPO"/home/}"
+  done < <(find "$REPO/home" -type f ! -name .DS_Store -print0)
+
+  # btop rewrites its config on exit, so it gets a copy and not a link.
+  echo 'color_theme = "catppuccin_mocha"' | seed_file "$HOME/.config/btop/btop.conf"
+
+  # ~/.zshrc stays a local file: other installers append to it, and that must
+  # not end up in a public repo. Ours goes first (p10k instant prompt).
+  if ! grep -qs 'dotbrew.zsh' "$HOME/.zshrc"; then
+    if [ "$DRY_RUN" = 1 ]; then
+      info "would add the dotbrew line to the top of ~/.zshrc"
+    else
+      tmp=$(mktemp)
+      # shellcheck disable=SC2016 # $HOME is for zsh to expand
+      printf '%s\n\n' 'source "$HOME/.config/zsh/dotbrew.zsh" # dotbrew: keep first; local lines below' >"$tmp"
+      if [ -f "$HOME/.zshrc" ]; then
+        mkdir -p "$BACKUP"
+        cp "$HOME/.zshrc" "$BACKUP/.zshrc"
+        cat "$HOME/.zshrc" >>"$tmp"
+      fi
+      cat "$tmp" >"$HOME/.zshrc"
+      rm -f "$tmp"
+    fi
+  fi
+
+  # Appended last, under "Match all", so existing ssh settings win.
+  if ! grep -qs 'dotbrew.conf' "$HOME/.ssh/config"; then
+    if [ "$DRY_RUN" = 1 ]; then
+      info "would include dotbrew.conf at the end of ~/.ssh/config"
+    else
+      printf '\nMatch all\n  Include ~/.ssh/dotbrew.conf\n' >>"$HOME/.ssh/config"
+      chmod 700 "$HOME/.ssh"
+      chmod 600 "$HOME/.ssh/config"
+    fi
+  fi
+}
+
+ask_git() {
+  local key=$1 prompt=$2 value
+  if git config --file "$HOME/.gitconfig" --get "$key" >/dev/null 2>&1; then return 0; fi
+  read -r -p "    $prompt: " value || value=
+  [ -z "$value" ] || git config --file "$HOME/.gitconfig" "$key" "$value"
+}
+
+step_identity() {
+  if [ "$DRY_RUN" = 1 ]; then
+    info "would ask for any missing git name, email and signing key"
+    return 0
+  fi
+  # git config --global writes here when the file exists, never to the repo.
+  touch "$HOME/.gitconfig"
+  if [ ! -t 0 ]; then
+    warn "no terminal; run ./setup.sh identity to set your git identity"
+    return 0
+  fi
+  ask_git user.name "Git name"
+  ask_git user.email "Git email (work)"
+  ask_git user.signingKey "SSH public key from 1Password for signing (blank to skip)"
+  if git config --file "$HOME/.gitconfig" --get user.signingKey >/dev/null; then
+    git config --file "$HOME/.gitconfig" gpg.format ssh
+    git config --file "$HOME/.gitconfig" gpg.ssh.program /Applications/1Password.app/Contents/MacOS/op-ssh-sign
+    git config --file "$HOME/.gitconfig" commit.gpgSign true
+    git config --file "$HOME/.gitconfig" tag.gpgSign true
+  fi
+}
+
+step_runtimes() {
+  if have fnm; then
+    { run fnm install --corepack-enabled "$NODE_VERSION" &&
+      run fnm default "$NODE_VERSION" &&
+      run env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+        fnm exec --using="$NODE_VERSION" corepack install -g yarn@stable; } ||
+      warn "Node or Yarn install failed"
+  else
+    warn "fnm is missing; run the brew step first"
+  fi
+  if have uv; then
+    run uv python install --default --preview-features python-install-default "$PYTHON_VERSION" ||
+      warn "Python install failed"
+  else
+    warn "uv is missing; run the brew step first"
+  fi
+  if have ya && [ ! -d "$HOME/.config/yazi/flavors/catppuccin-mocha.yazi" ]; then
+    run ya pkg add yazi-rs/flavors:catppuccin-mocha || warn "yazi theme install failed"
+  fi
+}
+
+step_claude() {
+  local plugin
+  if ! have claude; then
+    warn "claude is missing; run the brew step first"
+    return 0
+  fi
+  if ! claude plugin marketplace list 2>/dev/null | grep -q nng-kit; then
+    run claude plugin marketplace add nigelng/nng-kit || {
+      warn "could not add nng-kit (network, or managed Claude settings)"
+      return 0
+    }
+  fi
+  for plugin in lifecycle relay next-steps; do
+    run claude plugin install "$plugin@nng-kit" || warn "$plugin did not install"
+  done
+  # The kit's other CLIs are not installed here.
+  seed_file "$HOME/.config/nng-kit/tiers.json" <<'EOF'
+{
+  "tools": {
+    "grok": { "enabled": false },
+    "devin": { "enabled": false },
+    "agy": { "enabled": false }
+  }
+}
+EOF
+}
+
+# A preference that a management profile forces is ignored by macOS, not broken.
+pref() { run defaults write "$@" || warn "could not set $1 $2"; }
+
+step_macos() {
+  local d
+  pref NSGlobalDomain NSNavPanelExpandedStateForSaveMode -bool true
+  pref NSGlobalDomain NSNavPanelExpandedStateForSaveMode2 -bool true
+  pref NSGlobalDomain NSAutomaticCapitalizationEnabled -bool false
+  pref NSGlobalDomain NSAutomaticDashSubstitutionEnabled -bool false
+  pref NSGlobalDomain NSAutomaticPeriodSubstitutionEnabled -bool false
+  pref NSGlobalDomain NSAutomaticQuoteSubstitutionEnabled -bool false
+  pref NSGlobalDomain AppleKeyboardUIMode -int 3
+  pref NSGlobalDomain KeyRepeat -int 2
+  pref NSGlobalDomain InitialKeyRepeat -int 10
+  pref NSGlobalDomain AppleTemperatureUnit -string Celsius
+  pref NSGlobalDomain AppleICUForce24HourTime -bool true
+  pref NSGlobalDomain AppleShowAllExtensions -bool true
+  pref NSGlobalDomain com.apple.mouse.tapBehavior -int 1
+
+  for d in com.apple.AppleMultitouchTrackpad com.apple.driver.AppleBluetoothMultitouch.trackpad; do
+    pref "$d" Clicking -bool true
+    pref "$d" TrackpadRightClick -bool true
+    pref "$d" TrackpadThreeFingerDrag -bool true
+  done
+
+  pref com.apple.finder FXEnableExtensionChangeWarning -bool false
+  pref com.apple.finder ShowPathbar -bool true
+  pref com.apple.finder FXPreferredViewStyle -string Nlsv
+
+  pref com.apple.dock tilesize -int 48
+  pref com.apple.dock orientation -string left
+  pref com.apple.dock show-process-indicators -bool true
+  pref com.apple.dock enable-spring-load-actions-on-all-items -bool true
+  pref com.apple.dock mru-spaces -bool false
+
+  pref com.apple.menuextra.clock Show24Hour -bool true
+  pref com.apple.menuextra.clock ShowDayOfWeek -bool true
+
+  run mkdir -p "$HOME/Desktop/Screenshots"
+  pref com.apple.screencapture location -string "$HOME/Desktop/Screenshots"
+  pref com.apple.screencapture type -string png
+
+  if ! defaults read com.superlogical.rex Workspace.terminalFontName >/dev/null 2>&1; then
+    pref com.superlogical.rex Workspace.terminalFontName -string "IoskeleyMonoTerm Nerd Font Mono"
+    pref com.superlogical.rex Workspace.terminalFontPointSize -int 15
+  fi
+
+  run killall Dock Finder SystemUIServer || true
+  info "keyboard and trackpad changes apply after you log out and in"
+}
+
+step_touchid() {
+  local target=/etc/pam.d/sudo_local module=/usr/local/lib/pam/pam_reattach.so src tmp
+  if grep -qsE '^auth.*pam_tid' "$target"; then
+    info "already on"
+    return 0
+  fi
+  if [ -e "$target" ]; then
+    warn "$target exists without Touch ID (perhaps set by IT); leaving it alone"
+    return 0
+  fi
+  tmp=$(mktemp)
+  src="$(brew --prefix 2>/dev/null || echo /opt/homebrew)/lib/pam/pam_reattach.so"
+  if [ -r "$src" ]; then
+    # sudo loads this as root, so use a root-owned copy: the Homebrew one can
+    # be replaced by anything running as you.
+    run sudo install -d -o root -g wheel -m 755 "$(dirname "$module")"
+    run sudo install -o root -g wheel -m 444 "$src" "$module"
+    echo "auth optional $module" >>"$tmp"
+  fi
+  echo "auth sufficient pam_tid.so" >>"$tmp"
+  run sudo install -o root -g wheel -m 444 "$tmp" "$target"
+  rm -f "$tmp"
+}
+
+main() {
+  local steps="" step
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -n | --dry-run) DRY_RUN=1 ;;
+      -h | --help)
+        usage
+        exit 0
+        ;;
+      *)
+        case " $ALL_STEPS " in
+          *" $1 "*) steps="$steps $1" ;;
+          *)
+            echo "unknown step: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+        esac
+        ;;
+    esac
+    shift
+  done
+  if [ "$(uname -s)" != Darwin ]; then
+    echo "macOS only" >&2
+    exit 1
+  fi
+  if [ "$(id -u)" = 0 ]; then
+    echo "run as yourself, not with sudo" >&2
+    exit 1
+  fi
+  have brew || load_brew || true
+  for step in ${steps:-$ALL_STEPS}; do
+    say "$step"
+    "step_$step"
+  done
+  say "finished with $WARNINGS warning(s)"
+  if [ -d "$BACKUP" ]; then info "replaced files: $BACKUP"; fi
+  [ "$WARNINGS" = 0 ]
+}
+
+main "$@"

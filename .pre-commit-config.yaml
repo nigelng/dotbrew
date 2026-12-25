@@ -1,0 +1,14 @@
+repos:
+  - repo: local
+    hooks:
+      - id: pii
+        name: no PII
+        entry: tests/check-pii.sh
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: shellcheck
+        name: shellcheck
+        entry: shellcheck
+        language: system
+        files: \.sh$
