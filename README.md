@@ -29,6 +29,16 @@ It asks for your git details at the start and your password for Touch ID at the 
 
 Keep the clone where it is, because the config files are links into it.
 
+#### Shortcut
+
+This clones the repo to `~/Workspaces/dotbrew`, or updates it there, then starts `setup.sh`, checklist included:
+
+```sh
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/nigelng/dotbrew/main/install.sh)"
+```
+
+Add `-- --dry-run` at the end to preview. It runs code you haven't read, and some company security tools block that, so prefer the clone above on a managed Mac.
+
 ### 3. Afterwards
 
 Open Rex, run `claude` and `gh auth login` to sign in, then log out and in for the keyboard and trackpad settings.
