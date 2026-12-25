@@ -6,6 +6,9 @@ set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ALL_STEPS="identity brew dotfiles runtimes claude openwith macos touchid"
+# Runs only when named.
+OPT_IN_STEPS="upgrade"
+KIT_PLUGINS="lifecycle relay next-steps"
 STATE="$HOME/.local/state/dotbrew"
 BACKUP="$STATE/backup/$(date +%Y%m%d-%H%M%S)"
 NODE_VERSION=24
@@ -31,6 +34,9 @@ Steps (default: all, in this order):
   openwith  open Markdown in MarkEdit and code files in CotEditor
   macos     Finder, Dock, keyboard, trackpad and Rex font preferences
   touchid   Touch ID for sudo (asks for your password)
+
+Only when named:
+  upgrade   update the Brewfile packages and the nng-kit plugins
 EOF
 }
 
@@ -136,7 +142,8 @@ casks_to_skip() {
     done
 }
 
-step_brew() {
+# brew_bundle [flag...]: install the Brewfile, leaving apps IT installed alone.
+brew_bundle() {
   local skip
   if ! have brew; then
     echo "Homebrew is missing. Install it from https://brew.sh, then re-run." >&2
@@ -144,10 +151,31 @@ step_brew() {
   fi
   skip=$(casks_to_skip)
   [ -z "$skip" ] || info "already installed outside brew, leaving alone: $skip"
-  # --no-upgrade: a re-run only adds what is missing.
   HOMEBREW_BUNDLE_CASK_SKIP="${HOMEBREW_BUNDLE_CASK_SKIP:-} $skip" \
-    run brew bundle install --no-upgrade --file "$REPO/Brewfile" ||
+    run brew bundle install "$@" --file "$REPO/Brewfile" ||
     warn "some packages failed (see above); fix or drop them, then re-run"
+}
+
+# A re-run only adds what is missing; the upgrade step updates.
+step_brew() { brew_bundle --no-upgrade; }
+
+step_upgrade() {
+  local plugin
+  # Without --no-upgrade, brew bundle also upgrades what is outdated. Apps that
+  # update themselves (auto_updates casks) are left to do so.
+  brew_bundle
+  if ! have claude; then
+    warn "claude is missing; plugins not updated"
+    return 0
+  fi
+  run claude plugin marketplace update nng-kit || {
+    warn "could not refresh nng-kit; run the claude step first if it was never added"
+    return 0
+  }
+  for plugin in $KIT_PLUGINS; do
+    run claude plugin update "$plugin@nng-kit" || warn "$plugin did not update"
+  done
+  info "restart Claude Code to load updated plugins"
 }
 
 link_file() {
@@ -277,7 +305,7 @@ step_claude() {
       return 0
     }
   fi
-  for plugin in lifecycle relay next-steps; do
+  for plugin in $KIT_PLUGINS; do
     run claude plugin install "$plugin@nng-kit" || warn "$plugin did not install"
   done
   # The kit's other CLIs are not installed here.
@@ -406,7 +434,7 @@ main() {
         ;;
       checklist) only_checklist=1 ;;
       *)
-        case " $ALL_STEPS " in
+        case " $ALL_STEPS $OPT_IN_STEPS " in
           *" $1 "*) steps="$steps $1" ;;
           *)
             echo "unknown step: $1" >&2

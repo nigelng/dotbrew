@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs the dotfiles step in a throwaway HOME: links, backups, idempotence.
-# Then the checklist gate, and the brew and openwith steps against stubs.
+# Then the checklist gate, and the brew, upgrade and openwith
+# steps against stubs.
 set -euo pipefail
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 HOME=$(cd "$(mktemp -d)" && pwd -P)
@@ -48,12 +49,30 @@ cat >"$HOME/bin/brew" <<'EOF'
 #!/bin/bash
 case "$1 ${2:-}" in
   "list --cask") echo rex-app ;;
-  "bundle install") echo "skip:$HOMEBREW_BUNDLE_CASK_SKIP" ;;
+  "bundle install") echo "brew $*"; echo "skip:$HOMEBREW_BUNDLE_CASK_SKIP" ;;
 esac
 EOF
 chmod +x "$HOME/bin/brew"
 out=$(PATH="$HOME/bin:$PATH" APPS_DIR="$HOME/apps" /bin/bash "$repo/setup.sh" brew)
 grep -qE '^skip: *1password *$' <<<"$out" || fail "wrong casks skipped: $out"
+grep -q '^brew bundle install --no-upgrade ' <<<"$out" || fail "brew step would upgrade"
+
+# upgrade: allows upgrades, still skips IT's apps, updates each plugin.
+printf '#!/bin/bash\necho "claude $*"\n' >"$HOME/bin/claude"
+chmod +x "$HOME/bin/claude"
+out=$(PATH="$HOME/bin:$PATH" APPS_DIR="$HOME/apps" /bin/bash "$repo/setup.sh" upgrade)
+grep -q '^brew bundle install --file ' <<<"$out" || fail "upgrade did not run brew bundle"
+grep -q -e '--no-upgrade' <<<"$out" && fail "upgrade passed --no-upgrade"
+grep -qE '^skip: *1password *$' <<<"$out" || fail "upgrade would touch IT's apps: $out"
+grep -qx 'claude plugin marketplace update nng-kit' <<<"$out" || fail "nng-kit not refreshed"
+for plugin in lifecycle relay next-steps; do
+  grep -qx "claude plugin update $plugin@nng-kit" <<<"$out" || fail "$plugin not updated"
+done
+
+# Opt-in: a plain run must not include it.
+out=$(PATH="$HOME/bin:$PATH" /bin/bash "$repo/setup.sh" --dry-run)
+grep -q '^==> touchid' <<<"$out" || fail "plain run did not reach the last step"
+grep -q '^==> upgrade' <<<"$out" && fail "plain run includes upgrade"
 
 printf '#!/bin/bash\necho "duti $*"\n' >"$HOME/bin/duti"
 chmod +x "$HOME/bin/duti"
