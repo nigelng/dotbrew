@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs the dotfiles step in a throwaway HOME: links, backups, idempotence.
-# Then the checklist gate, and the brew, upgrade and openwith
-# steps against stubs.
+# Then the checklist gate, and the other steps against stubs. Nothing here may
+# reach the real Homebrew.
 set -euo pipefail
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 HOME=$(cd "$(mktemp -d)" && pwd -P)
@@ -12,6 +12,39 @@ fail() {
   exit 1
 }
 snapshot() { (cd "$HOME" && find . | sort && cat .zshrc .ssh/config) | shasum; }
+
+# A stub brew: Rex came from brew, 1Password from IT, the rest are missing.
+# "install" logs the package and adds a stand-in for it, or fails for those in
+# BREW_FAILS.
+export BREW_LOG="$HOME/brew.log" STUB_PREFIX="$HOME/brew"
+mkdir -p "$HOME/bin" "$HOME/bare" "$STUB_PREFIX"
+cat >"$HOME/bin/brew" <<'EOF'
+#!/bin/bash
+stub() { mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" >"$1" && chmod +x "$1"; }
+case "$1 ${2:-}" in
+  "list --cask") echo rex-app ;;
+  "bundle install") echo "brew $*"; echo "skip:$HOMEBREW_BUNDLE_CASK_SKIP" ;;
+  "--prefix ") echo "$STUB_PREFIX" ;;
+  "install "*)
+    echo "$2 $3" >>"$BREW_LOG"
+    case " ${BREW_FAILS:-} " in *" $3 "* | *" all "*) exit 1 ;; esac
+    case $3 in
+      zimfw) stub "$STUB_PREFIX/opt/zimfw/share/zimfw.zsh" '[[ -z $ZIM_FAILS ]] && mkdir -p $ZIM_HOME && print -r -- "$* $ZIM_CONFIG_FILE" >$ZIM_HOME/init.zsh' ;;
+      zsh-*) stub "$STUB_PREFIX/share/$3/$3.zsh" '' ;;
+      powerlevel10k) stub "$STUB_PREFIX/share/$3/$3.zsh-theme" '' ;;
+      pam-reattach) stub "$STUB_PREFIX/lib/pam/pam_reattach.so" '' ;;
+      git-delta) stub "$(dirname "$0")/delta" '#!/bin/bash' ;;
+      yazi) stub "$(dirname "$0")/ya" '#!/bin/bash' ;;
+      claude-code) stub "$(dirname "$0")/claude" '#!/bin/bash' ;;
+      *) stub "$(dirname "$0")/$3" '#!/bin/bash' ;;
+    esac
+    ;;
+esac
+EOF
+chmod +x "$HOME/bin/brew"
+cp "$HOME/bin/brew" "$HOME/bare/brew"
+system=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH="$HOME/bin:$system"
 
 mkdir -p "$HOME/.config/git" "$HOME/.ssh"
 echo 'export FROM_IT=1' >"$HOME/.zshrc"
@@ -29,7 +62,15 @@ before=$(snapshot)
 /bin/bash "$repo/setup.sh" --dry-run dotfiles identity macos >/dev/null
 [ "$before" = "$(snapshot)" ] || fail "dry run changed files"
 
+[ ! -e "$BREW_LOG" ] || fail "dry run installed something"
+
+# dotfiles also installs what dotbrew.zsh and the git config use, and the zimfw modules.
 /bin/bash "$repo/setup.sh" dotfiles >/dev/null
+for pkg in direnv eza fnm fzf git-delta git-lfs vivid zoxide zsh-autosuggestions zsh-history-substring-search \
+  zsh-syntax-highlighting powerlevel10k zimfw; do
+  grep -qx -e "--formula $pkg" "$BREW_LOG" || fail "dotfiles did not install $pkg"
+done
+[ "$(cat "$HOME/.local/share/zim/init.zsh")" = "init -q $HOME/.config/zsh/zimrc" ] || fail "zimfw modules not set up"
 [ "$(readlink "$HOME/.config/git/config")" = "$repo/home/.config/git/config" ] || fail "not linked"
 [ "$(cat "$HOME"/.local/state/dotbrew/backup/*/.config/git/config)" = old ] || fail "no backup"
 grep -q dotbrew.zsh <<<"$(head -1 "$HOME/.zshrc")" || fail "zshrc hook is not first"
@@ -37,30 +78,32 @@ grep -q FROM_IT "$HOME/.zshrc" || fail "zshrc content lost"
 [ "$(ssh -F "$HOME/.ssh/config" -G work | awk '$1 == "user" {print $2}')" = someone ] || fail "ssh override lost"
 
 first=$(snapshot)
+rm "$BREW_LOG"
+touch "$BREW_LOG"
 /bin/bash "$repo/setup.sh" dotfiles >/dev/null
+[ ! -s "$BREW_LOG" ] || fail "second run installed again: $(cat "$BREW_LOG")"
 [ "$first" = "$(snapshot)" ] || fail "second run changed files"
 
 touch "$HOME/.gitconfig"
 git config --global user.name test
 grep -q "name = test" "$repo/home/.config/git/config" && fail "git config --global wrote into the repo"
-# A stub brew: Rex came from brew, 1Password from IT, the rest are missing.
-mkdir -p "$HOME/bin" "$HOME/apps/Rex.app" "$HOME/apps/1Password.app"
-cat >"$HOME/bin/brew" <<'EOF'
-#!/bin/bash
-case "$1 ${2:-}" in
-  "list --cask") echo rex-app ;;
-  "bundle install") echo "brew $*"; echo "skip:$HOMEBREW_BUNDLE_CASK_SKIP" ;;
-esac
-EOF
-chmod +x "$HOME/bin/brew"
-out=$(PATH="$HOME/bin:$PATH" APPS_DIR="$HOME/apps" /bin/bash "$repo/setup.sh" brew)
+
+# A failed zimfw download is reported and tried again.
+rm -r "$HOME/.local/share/zim"
+out=$(ZIM_FAILS=1 /bin/bash "$repo/setup.sh" dotfiles 2>&1) && fail "failed zimfw download not reported"
+grep -q 'zimfw modules did not download' <<<"$out" || fail "no zimfw warning: $out"
+/bin/bash "$repo/setup.sh" dotfiles >/dev/null
+[ -e "$HOME/.local/share/zim/init.zsh" ] || fail "zimfw download not tried again"
+
+mkdir -p "$HOME/apps/Rex.app" "$HOME/apps/1Password.app"
+out=$(APPS_DIR="$HOME/apps" /bin/bash "$repo/setup.sh" brew)
 grep -qE '^skip: *1password *$' <<<"$out" || fail "wrong casks skipped: $out"
 grep -q '^brew bundle install --no-upgrade ' <<<"$out" || fail "brew step would upgrade"
 
 # upgrade: allows upgrades, still skips IT's apps, updates each plugin.
 printf '#!/bin/bash\necho "claude $*"\n' >"$HOME/bin/claude"
 chmod +x "$HOME/bin/claude"
-out=$(PATH="$HOME/bin:$PATH" APPS_DIR="$HOME/apps" /bin/bash "$repo/setup.sh" upgrade)
+out=$(APPS_DIR="$HOME/apps" /bin/bash "$repo/setup.sh" upgrade)
 grep -q '^brew bundle install --file ' <<<"$out" || fail "upgrade did not run brew bundle"
 grep -q -e '--no-upgrade' <<<"$out" && fail "upgrade passed --no-upgrade"
 grep -qE '^skip: *1password *$' <<<"$out" || fail "upgrade would touch IT's apps: $out"
@@ -71,15 +114,74 @@ done
 
 # A dry run on a bare Mac (no tools yet) previews every step without warnings,
 # and leaves out the opt-in upgrade.
-rm "$HOME/bin/claude"
-out=$(PATH="$HOME/bin:/usr/bin:/bin:/usr/sbin:/sbin" /bin/bash "$repo/setup.sh" --dry-run 2>&1) ||
+out=$(PATH="$HOME/bare:$system" STUB_PREFIX="$HOME/none" /bin/bash "$repo/setup.sh" --dry-run 2>&1) ||
   fail "dry run on a bare Mac: $out"
 grep -q '^==> gitlab' <<<"$out" || fail "plain run did not reach the last step"
 grep -q '^==> upgrade' <<<"$out" && fail "plain run includes upgrade"
+grep -q 'brew install' <<<"$out" && fail "previews an install that the brew step covers"
+out=$(PATH="$HOME/bare:$system" /bin/bash "$repo/setup.sh" --dry-run claude gitlab 2>&1) || fail "dry run of claude and gitlab: $out"
+grep -q 'would run: brew install --formula glab' <<<"$out" || fail "dry run hides the glab install: $out"
+grep -q 'would run: brew install --cask claude-code' <<<"$out" || fail "dry run hides an install: $out"
+
+# Steps run on their own install the tool they need, or warn and move on.
+: >"$BREW_LOG"
+bare() { PATH="$HOME/bare:$system" /bin/bash "$repo/setup.sh" "$@" 2>&1 </dev/null; }
+out=$(BREW_FAILS=all bare runtimes claude openwith gitlab) && fail "failed installs not reported"
+for pkg in fnm uv yazi claude-code duti glab; do
+  grep -q "warning: $pkg is missing and could not be installed" <<<"$out" || fail "no warning for $pkg: $out"
+done
+: >"$BREW_LOG"
+out=$(bare runtimes claude openwith gitlab) || fail "steps did not install their tools: $out"
+[ "$(sort "$BREW_LOG" | tr '\n' ,)" = "--cask claude-code,--formula duti,--formula fnm,--formula glab,--formula uv,--formula yazi," ] ||
+  fail "wrong installs: $(cat "$BREW_LOG")"
+
+# Removing a package's line from the Brewfile opts out of installing it.
+mkdir -p "$HOME/optout" "$HOME/optout-bin"
+cp -R "$repo/setup.sh" "$repo/home" "$repo/config" "$HOME/optout/"
+grep -vE '^(brew "glab"|cask "claude-code")' "$repo/Brewfile" >"$HOME/optout/Brewfile"
+cp "$HOME/bare/brew" "$HOME/optout-bin/brew"
+: >"$BREW_LOG"
+optout() { PATH="$HOME/optout-bin:$system" /bin/bash "$HOME/optout/setup.sh" "$@" claude gitlab 2>&1 </dev/null; }
+out=$(optout) || fail "opted-out packages count as a failure: $out"
+grep -q 'warning:' <<<"$out" && fail "warns about an opted-out package: $out"
+for pkg in glab claude-code; do
+  grep -q "$pkg is not in the Brewfile; skipping" <<<"$out" || fail "no skip line for $pkg: $out"
+done
+[ ! -s "$BREW_LOG" ] || fail "installed an opted-out package: $(cat "$BREW_LOG")"
+out=$(optout --dry-run) || fail "dry run with opted-out packages: $out"
+grep -q 'brew install' <<<"$out" && fail "previews an opted-out install: $out"
+
+# touchid: a stub sudo that only writes the stand-in for sudo_local.
+export DOTBREW_SUDO_LOCAL="$HOME/sudo_local"
+cat >"$HOME/bin/sudo" <<'EOF'
+#!/bin/bash
+[ "${!#}" = "$DOTBREW_SUDO_LOCAL" ] || exit 0
+src=$(($# - 1))
+cat "${!src}" >"$DOTBREW_SUDO_LOCAL"
+EOF
+chmod +x "$HOME/bin/sudo"
+touchid() { /bin/bash "$repo/setup.sh" touchid 2>&1; }
+tid="auth sufficient pam_tid.so"
+both="auth optional /usr/local/lib/pam/pam_reattach.so
+$tid"
+BREW_FAILS=pam-reattach touchid >/dev/null && fail "touchid: missing pam-reattach not reported"
+[ "$(cat "$DOTBREW_SUDO_LOCAL")" = "$tid" ] || fail "touchid: not on without pam-reattach"
+BREW_FAILS=pam-reattach touchid >/dev/null && fail "touchid: second failure not reported"
+[ "$(cat "$DOTBREW_SUDO_LOCAL")" = "$tid" ] || fail "touchid: changed without pam-reattach"
+touchid >/dev/null || fail "touchid: repair failed"
+[ "$(cat "$DOTBREW_SUDO_LOCAL")" = "$both" ] || fail "touchid: pam-reattach not added"
+grep -q 'already on' <<<"$(touchid)" || fail "touchid: repaired again"
+printf '# from IT\n%s\n' "$tid" >"$DOTBREW_SUDO_LOCAL"
+grep -q 'leaving it alone' <<<"$(touchid)" || fail "touchid: no notice for a file from IT"
+[ "$(cat "$DOTBREW_SUDO_LOCAL")" = "# from IT
+$tid" ] || fail "touchid: changed a file from IT"
+rm "$DOTBREW_SUDO_LOCAL"
+touchid >/dev/null
+[ "$(cat "$DOTBREW_SUDO_LOCAL")" = "$both" ] || fail "touchid: fresh setup"
 
 printf '#!/bin/bash\necho "duti $*"\n' >"$HOME/bin/duti"
 chmod +x "$HOME/bin/duti"
-out=$(PATH="$HOME/bin:$PATH" /bin/bash "$repo/setup.sh" openwith)
+out=$(/bin/bash "$repo/setup.sh" openwith)
 grep -qx 'duti -s app.cyan.markedit .md all' <<<"$out" || fail "Markdown app not set"
 grep -qx 'duti -s com.coteditor.CotEditor .py all' <<<"$out" || fail "code app not set"
 
@@ -93,7 +195,7 @@ case "$1 $3" in
 esac
 EOF
 chmod +x "$HOME/bin/defaults"
-out=$(PATH="$HOME/bin:$PATH" /bin/bash "$repo/setup.sh" rex)
+out=$(/bin/bash "$repo/setup.sh" rex)
 grep -qx 'defaults write com.superlogical.rex Workspace.terminalFontName -string IoskeleyMonoTerm Nerd Font Mono' <<<"$out" || fail "Rex font not set"
 grep -qx 'defaults write com.superlogical.rex Workspace.terminalFontPointSize -float 15' <<<"$out" || fail "Rex font size not set"
 grep -q 'Workspace.darkThemeID' <<<"$out" && fail "overwrote a chosen Rex theme"
@@ -108,7 +210,7 @@ case "$*" in
 esac
 EOF
 chmod +x "$HOME/bin/glab"
-gitlab() { PATH="$HOME/bin:$PATH" /bin/bash "$repo/setup.sh" gitlab 2>&1; }
+gitlab() { /bin/bash "$repo/setup.sh" gitlab 2>&1; }
 out=$(echo n | gitlab) || fail "gitlab: skipping counts as a failure"
 grep -q 'glab login' <<<"$out" && fail "gitlab: signed in without a yes"
 out=$(gitlab </dev/null) || fail "gitlab: no answer counts as a failure"

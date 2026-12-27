@@ -17,6 +17,7 @@ BREW_PATHS=${DOTBREW_BREW_PATHS:-/opt/homebrew/bin/brew /usr/local/bin/brew}
 DRY_RUN=0
 WARNINGS=0
 TODO=0
+BUNDLED=0
 
 usage() {
   cat <<EOF
@@ -40,6 +41,9 @@ Steps (default: all, in this order):
 
 Only when named:
   upgrade   update the Brewfile packages, yazi add-ons and nng-kit plugins
+
+A step installs the tools it needs when they are missing, if the Brewfile
+lists them.
 EOF
 }
 
@@ -50,8 +54,6 @@ warn() {
   WARNINGS=$((WARNINGS + 1))
 }
 have() { command -v "$1" >/dev/null 2>&1; }
-# In a dry run, count tools an earlier step would have installed as present.
-usable() { [ "$DRY_RUN" = 1 ] || have "$1"; }
 
 run() {
   if [ "$DRY_RUN" = 1 ]; then
@@ -61,6 +63,31 @@ run() {
   else
     "$@"
   fi
+}
+
+brew_prefix() { brew --prefix 2>/dev/null || echo /opt/homebrew; }
+
+# need <Brewfile package> test...: install the package when the test fails, but
+# only if the Brewfile lists it; removing its line opts out.
+# Fails when the test still fails after that, with a warning if it is listed.
+need() {
+  local pkg=$1 kind=--formula
+  shift
+  if "$@" >/dev/null 2>&1; then return 0; fi
+  if ! grep -qE "^(brew|cask) \"$pkg\"" "$REPO/Brewfile"; then
+    info "$pkg is not in the Brewfile; skipping"
+    return 1
+  fi
+  if grep -q "^cask \"$pkg\"" "$REPO/Brewfile"; then kind=--cask; fi
+  if [ "$DRY_RUN" = 1 ]; then
+    # After the brew step's preview, count the package as installed.
+    [ "$BUNDLED" = 1 ] || run brew install "$kind" "$pkg"
+    return 0
+  fi
+  info "$pkg is missing; installing it"
+  if brew install "$kind" "$pkg" && "$@" >/dev/null 2>&1; then return 0; fi
+  warn "$pkg is missing and could not be installed; fix that, then re-run"
+  return 1
 }
 
 load_brew() {
@@ -189,6 +216,7 @@ brew_bundle() {
     echo "Homebrew is missing. Install it from https://brew.sh, then re-run." >&2
     exit 1
   fi
+  BUNDLED=1
   skip=$(casks_to_skip)
   [ -z "$skip" ] || info "already installed outside brew, leaving alone: $skip"
   HOMEBREW_BUNDLE_CASK_SKIP="${HOMEBREW_BUNDLE_CASK_SKIP:-} $skip" \
@@ -205,11 +233,8 @@ step_upgrade() {
   # update themselves (auto_updates casks) are left to do so.
   brew_bundle
   # yazi add-ons follow yazi, which can break older ones.
-  if usable ya; then run ya pkg upgrade || warn "yazi add-ons did not update"; fi
-  if ! usable claude; then
-    warn "claude is missing; plugins not updated"
-    return 0
-  fi
+  if need yazi have ya; then run ya pkg upgrade || warn "yazi add-ons did not update"; fi
+  need claude-code have claude || return 0
   run claude plugin marketplace update nng-kit || {
     warn "could not refresh nng-kit; run the claude step first if it was never added"
     return 0
@@ -242,6 +267,30 @@ seed_file() {
   else
     mkdir -p "$(dirname "$1")"
     cat >"$1"
+  fi
+}
+
+# What dotbrew.zsh and the git config use. dotbrew.zsh skips what is missing, so
+# a shell always starts.
+shell_tools() {
+  local prefix tool zimfw zim_home="$HOME/.local/share/zim" zimrc="$HOME/.config/zsh/zimrc"
+  prefix=$(brew_prefix)
+  zimfw="$prefix/opt/zimfw/share/zimfw.zsh"
+  for tool in direnv eza fnm fzf git-lfs vivid zoxide; do
+    need "$tool" have "$tool" || true
+  done
+  need git-delta have delta || true
+  for tool in zsh-autosuggestions zsh-history-substring-search zsh-syntax-highlighting; do
+    need "$tool" test -r "$prefix/share/$tool/$tool.zsh" || true
+  done
+  need powerlevel10k test -r "$prefix/share/powerlevel10k/powerlevel10k.zsh-theme" || true
+  need zimfw test -r "$zimfw" || return 0
+  # Download the modules now, not in the first shell.
+  if [ ! "$zim_home/init.zsh" -nt "$zimrc" ]; then
+    # shellcheck disable=SC2016 # $1 is for zsh to expand
+    run env ZIM_HOME="$zim_home" ZIM_CONFIG_FILE="$zimrc" \
+      zsh -fc 'source "$1" init -q' zsh "$zimfw" ||
+      warn "zimfw modules did not download; the next shell tries again"
   fi
 }
 
@@ -283,6 +332,8 @@ step_dotfiles() {
       chmod 600 "$HOME/.ssh/config"
     fi
   fi
+
+  shell_tools
 }
 
 ask_git() {
@@ -316,22 +367,18 @@ step_identity() {
 
 step_runtimes() {
   local pkg
-  if usable fnm; then
+  if need fnm have fnm; then
     { run fnm install --corepack-enabled "$NODE_VERSION" &&
       run fnm default "$NODE_VERSION" &&
       run env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
         fnm exec --using="$NODE_VERSION" corepack install -g yarn@stable; } ||
       warn "Node or Yarn install failed"
-  else
-    warn "fnm is missing; run the brew step first"
   fi
-  if usable uv; then
+  if need uv have uv; then
     run uv python install --default --preview-features python-install-default "$PYTHON_VERSION" ||
       warn "Python install failed"
-  else
-    warn "uv is missing; run the brew step first"
   fi
-  if usable ya; then
+  if need yazi have ya; then
     for pkg in flavors:catppuccin-mocha plugins:git plugins:piper; do
       [ -d "$HOME/.config/yazi/${pkg%%:*}/${pkg#*:}.yazi" ] ||
         run ya pkg add "yazi-rs/$pkg" || warn "yazi $pkg install failed"
@@ -341,10 +388,7 @@ step_runtimes() {
 
 step_claude() {
   local plugin
-  if ! usable claude; then
-    warn "claude is missing; run the brew step first"
-    return 0
-  fi
+  need claude-code have claude || return 0
   if ! grep -q nng-kit <<<"$(claude plugin marketplace list 2>/dev/null)"; then
     run claude plugin marketplace add nigelng/nng-kit || {
       warn "could not add nng-kit (network, or managed Claude settings)"
@@ -376,10 +420,7 @@ open_with() {
 
 step_openwith() {
   local app lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-  if ! usable duti; then
-    warn "duti is missing; run the brew step first"
-    return 0
-  fi
+  need duti have duti || return 0
   # A freshly installed app may not be registered with macOS yet.
   for app in MarkEdit CotEditor; do
     if [ -d "/Applications/$app.app" ]; then run "$lsregister" -f "/Applications/$app.app"; fi
@@ -451,36 +492,46 @@ step_macos() {
 }
 
 step_touchid() {
-  local target=/etc/pam.d/sudo_local module=/usr/local/lib/pam/pam_reattach.so src tmp
+  local target=${DOTBREW_SUDO_LOCAL:-/etc/pam.d/sudo_local} module=/usr/local/lib/pam/pam_reattach.so
+  local tid="auth sufficient pam_tid.so" content src tmp
   if grep -qsE '^auth.*pam_tid' "$target"; then
-    info "already on"
-    return 0
-  fi
-  if [ -e "$target" ]; then
+    if grep -qE '^auth.*pam_reattach' "$target"; then
+      info "already on"
+      return 0
+    fi
+    # Without pam-reattach, this script writes only the Touch ID line. Add
+    # pam-reattach to that, but not to a file someone else wrote.
+    if [ "$(cat "$target")" != "$tid" ]; then
+      info "already on, but without pam-reattach it may not work inside Rex"
+      info "$target was not written by dotbrew; leaving it alone"
+      return 0
+    fi
+  elif [ -e "$target" ]; then
     warn "$target exists without Touch ID (perhaps set by IT); leaving it alone"
     return 0
   fi
-  tmp=$(mktemp)
-  src="$(brew --prefix 2>/dev/null || echo /opt/homebrew)/lib/pam/pam_reattach.so"
-  if [ -r "$src" ]; then
+  src="$(brew_prefix)/lib/pam/pam_reattach.so"
+  content=$tid
+  if need pam-reattach test -r "$src"; then
     # sudo loads this as root, so use a root-owned copy: the Homebrew one can
     # be replaced by anything running as you.
     run sudo install -d -o root -g wheel -m 755 "$(dirname "$module")"
     run sudo install -o root -g wheel -m 444 "$src" "$module"
-    echo "auth optional $module" >>"$tmp"
+    content="auth optional $module"$'\n'"$tid"
+  elif [ -e "$target" ]; then
+    return 0
   fi
-  echo "auth sufficient pam_tid.so" >>"$tmp"
+  # Written last: anything running as you could change it while brew installs.
+  tmp=$(mktemp)
+  printf '%s\n' "$content" >"$tmp"
   run sudo install -o root -g wheel -m 444 "$tmp" "$target"
   rm -f "$tmp"
 }
 
 step_gitlab() {
+  need glab have glab || return 0
   if [ "$DRY_RUN" = 1 ]; then
     info "would offer to sign in to GitLab"
-    return 0
-  fi
-  if ! have glab; then
-    warn "glab is missing; run the brew step first"
     return 0
   fi
   if glab auth status >/dev/null 2>&1; then
