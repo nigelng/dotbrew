@@ -12,7 +12,7 @@ Sets up a Mac with Homebrew and plain config files, for machines where Nix isn't
 - [ ] [Homebrew](https://brew.sh) is installed. If not, the script offers to install it. Answer no if your company provides its own.
 - [ ] 1Password is installed and signed in. If it isn't installed, the script offers to install it with Homebrew and open it. Answer no if your company provides it.
 - [ ] In 1Password, **Settings → Developer**: **Use the SSH agent** and **Integrate with 1Password CLI** are on.
-- [ ] IT allows the apps in the `Brewfile`, personal config files, and Claude Code on work code. You know which Claude account to use.
+- [ ] IT allows the apps in the `Brewfile`, personal config files, and Claude Code on work code. You know which Claude account to use, unless you run with `--skip-auth`.
 - [ ] Your work email and SSH public key are ready to paste.
 
 ### 2. Run
@@ -24,6 +24,8 @@ cd ~/Workspaces/dotbrew
 ./setup.sh --dry-run   # see what would change
 ./setup.sh
 ```
+
+Add `--skip-auth` to leave the GitLab and Claude sign-ins for later, for example `./setup.sh --skip-auth`. Everything else, including the Claude Code plugins, is still set up.
 
 It asks for your git details at the start and your password for Touch ID near the end. Homebrew may also ask for it, for example to install Google Drive. Run single steps with `./setup.sh brew dotfiles`; `./setup.sh --help` lists them. A step installs the tools it needs if they are missing and in the `Brewfile`. A re-run adds missing packages and config links. It also applies the macOS preferences and default apps again, and may move Node 24 and Yarn to newer releases.
 
@@ -40,6 +42,7 @@ This clones the repo to `~/Workspaces/dotbrew`, or updates it there, then starts
 The shortcut runs code you haven't read, and some company security tools block that, so prefer the clone above on a managed Mac.
 
 - An existing clone must be on `main`. If it has local changes, it is used as it is, without updating.
+- Add `-- --skip-auth` at the end to leave the GitLab and Claude sign-ins for later.
 - Add `-- --dry-run` at the end to preview. This needs Homebrew, and clones the repo if it isn't there yet, but never updates an existing clone.
 
 ### 3. Afterwards

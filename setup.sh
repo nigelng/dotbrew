@@ -15,14 +15,18 @@ NODE_VERSION=24
 PYTHON_VERSION=3.14
 BREW_PATHS=${DOTBREW_BREW_PATHS:-/opt/homebrew/bin/brew /usr/local/bin/brew}
 DRY_RUN=0
+SKIP_AUTH=0
 WARNINGS=0
 TODO=0
 BUNDLED=0
 
 usage() {
   cat <<EOF
-usage: ./setup.sh [--dry-run] [step...]
-       ./setup.sh checklist
+usage: ./setup.sh [--dry-run] [--skip-auth] [step...]
+       ./setup.sh [--skip-auth] checklist
+
+--skip-auth leaves the GitLab and Claude sign-ins for later: no GitLab
+            question, and no need to know your Claude account yet.
 
 checklist   what to do by hand first. Nothing else runs until it has passed
             once; run it by name to go through it again.
@@ -186,7 +190,11 @@ checklist() {
   fi
   confirm "1Password is signed in, and Settings > Developer > Integrate with 1Password CLI is on?"
   confirm "IT allows the apps in the Brewfile and personal config files?"
-  confirm "IT allows Claude Code on work code, and you know which account to use?"
+  if [ "$SKIP_AUTH" = 1 ]; then
+    confirm "IT allows Claude Code on work code?"
+  else
+    confirm "IT allows Claude Code on work code, and you know which account to use? (--skip-auth: decide later)"
+  fi
   confirm "You have your work email and SSH public key (from 1Password) ready to paste?"
   if [ "$TODO" != 0 ]; then
     info "$TODO item(s) left"
@@ -530,6 +538,10 @@ step_touchid() {
 
 step_gitlab() {
   need glab have glab || return 0
+  if [ "$SKIP_AUTH" = 1 ]; then
+    info "sign-in skipped; run ./setup.sh gitlab whenever you want"
+    return 0
+  fi
   if [ "$DRY_RUN" = 1 ]; then
     info "would offer to sign in to GitLab"
     return 0
@@ -551,6 +563,7 @@ main() {
   while [ $# -gt 0 ]; do
     case $1 in
       -n | --dry-run) DRY_RUN=1 ;;
+      --skip-auth) SKIP_AUTH=1 ;;
       -h | --help)
         usage
         exit 0
@@ -592,7 +605,12 @@ main() {
   say "finished with $WARNINGS warning(s)"
   if [ -d "$BACKUP" ]; then info "replaced files: $BACKUP"; fi
   if [ -z "$steps" ]; then
-    info "still to do: open Rex, run 'claude' to sign in, then log out and in"
+    if [ "$SKIP_AUTH" = 1 ]; then
+      info "still to do: open Rex, then log out and in"
+      info "sign in when you are ready: run 'claude', and ./setup.sh gitlab"
+    else
+      info "still to do: open Rex, run 'claude' to sign in, then log out and in"
+    fi
   fi
   [ "$WARNINGS" = 0 ]
 }

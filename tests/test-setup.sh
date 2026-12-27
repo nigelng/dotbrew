@@ -230,5 +230,15 @@ grep -qx 'glab login' <<<"$(echo y | gitlab)" || fail "gitlab: yes was ignored"
 grep -q 'did not finish' <<<"$(echo y | LOGIN_FAILS=1 gitlab)" || fail "gitlab: failed sign-in not reported"
 grep -q 'already signed in' <<<"$(echo y | SIGNED_IN=1 gitlab)" || fail "gitlab: asked again"
 
+# --skip-auth: no GitLab sign-in, no Claude account needed, but IT's permission is.
+out=$(echo y | /bin/bash "$repo/setup.sh" --skip-auth gitlab 2>&1) || fail "skip-auth: counts as a failure"
+grep -q 'glab login' <<<"$out" && fail "skip-auth: signed in to GitLab"
+grep -q 'sign-in skipped' <<<"$out" || fail "skip-auth: no notice: $out"
+out=$(/bin/bash "$repo/setup.sh" --dry-run --skip-auth checklist 2>&1) || true
+grep -q 'IT allows Claude Code on work code?' <<<"$out" || fail "skip-auth: dropped the permission question"
+grep -q 'which account' <<<"$out" && fail "skip-auth: still asks for the Claude account"
+out=$(/bin/bash "$repo/setup.sh" --dry-run --skip-auth 2>&1) || fail "skip-auth: dry run: $out"
+grep -q "to sign in, then" <<<"$out" && fail "skip-auth: Claude sign-in still listed as to do"
+
 /bin/bash "$repo/setup.sh" nope >/dev/null 2>&1 && fail "unknown step accepted"
 echo "ok"
