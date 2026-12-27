@@ -3,7 +3,7 @@
 # Then the checklist gate, and the other steps against stubs. Nothing here may
 # reach the real Homebrew.
 set -euo pipefail
-repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 HOME=$(cd "$(mktemp -d)" && pwd -P)
 export HOME
 trap 'rm -rf "$HOME"' EXIT
@@ -84,14 +84,14 @@ touch "$BREW_LOG"
 [ ! -s "$BREW_LOG" ] || fail "second run installed again: $(cat "$BREW_LOG")"
 [ "$first" = "$(snapshot)" ] || fail "second run changed files"
 
-# The aliases load, and lg follows lazygit to the folder it quit in.
+# The aliases and zimfw's init.zsh (here a call to "init") load, and lg follows lazygit to the folder it quit in.
 # shellcheck disable=SC2016 # for the stub to expand
 printf '#!/bin/bash\nprintf %%s "$HOME/apps" >"$LAZYGIT_NEW_DIR_FILE"\n' >"$HOME/bin/lazygit"
 chmod +x "$HOME/bin/lazygit"
 mkdir -p "$HOME/apps"
 # shellcheck disable=SC2016 # for zsh to expand
-out=$(HOMEBREW_PREFIX="$STUB_PREFIX" zsh -fc 'source "$HOME/.config/zsh/dotbrew.zsh"; alias; lg; pwd' 2>/dev/null)
-for line in ls=eza "ll='eza -l'" "collect-garbage='brew cleanup --prune=all'" "$HOME/apps"; do
+out=$(HOMEBREW_PREFIX="$STUB_PREFIX" zsh -fc 'init() { print "init.zsh loaded"; }; source "$HOME/.config/zsh/dotbrew.zsh"; alias; lg; pwd' 2>/dev/null)
+for line in ls=eza "ll='eza -l'" "collect-garbage='brew cleanup --prune=all'" "init.zsh loaded" "$HOME/apps"; do
   grep -qxF "$line" <<<"$out" || fail "zsh setup lacks: $line"
 done
 
@@ -105,6 +105,18 @@ mv "$HOME/.local/share/zim" "$HOME/zim-aside"
 [ "$(ZIM_FAILS=1 zsh_start "$STUB_PREFIX")" = "dotbrew: zimfw modules are missing, $fix" ] || fail "no warning without the zimfw modules"
 [ -z "$(zsh_start "$STUB_PREFIX")" ] || fail "zimfw warning although the shell built init.zsh"
 [ -e "$HOME/.local/share/zim/init.zsh" ] || fail "the shell did not build init.zsh"
+
+# Both happen before p10k's instant prompt, because they may print.
+unset XDG_CACHE_HOME
+mkdir -p "$HOME/.cache"
+prompt="$HOME/.cache/p10k-instant-prompt-$(id -un).zsh"
+# shellcheck disable=SC2016 # for zsh to expand
+echo 'print -r -- "dotbrew: prompt, init.zsh $([[ -e $ZIM_HOME/init.zsh ]] && print built || print missing)"' >"$prompt"
+[ "$(zsh_start "$HOME/none")" = "dotbrew: zimfw is not installed, $fix
+dotbrew: prompt, init.zsh built" ] || fail "zimfw warning after the instant prompt"
+rm "$HOME/.local/share/zim/init.zsh"
+[ "$(zsh_start "$STUB_PREFIX")" = "dotbrew: prompt, init.zsh built" ] || fail "init.zsh built after the instant prompt"
+rm "$prompt"
 
 touch "$HOME/.gitconfig"
 git config --global user.name test
