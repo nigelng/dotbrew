@@ -6,17 +6,39 @@ on:
 permissions:
   contents: read
 jobs:
-  check:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.changes.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: sudo apt-get update && sudo apt-get install -y shellcheck zsh
+      - run: shellcheck install.sh setup.sh tests/*.sh home/.local/bin/fview
+      - run: for f in home/.config/zsh/*.zsh; do zsh -n "$f"; done
+      - run: tests/check-pii.sh
+      - name: Check for a docs-only change
+        id: changes
+        env:
+          # On a pull request HEAD is the merge commit, so HEAD^1 is the base.
+          BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+        run: |
+          # If the diff fails, the macOS job runs.
+          if git diff --quiet "$BASE" HEAD -- . ':!*.md' ':!LICENSE'; then
+            echo "docs_only=true" >>"$GITHUB_OUTPUT"
+          fi
+  macos:
+    needs: lint
+    if: needs.lint.outputs.docs_only != 'true'
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: command -v shellcheck || brew install shellcheck
-      - run: shellcheck install.sh setup.sh tests/*.sh home/.local/bin/fview
-      - run: for f in home/.config/zsh/*.zsh; do zsh -n "$f"; done
-      - run: tests/check-pii.sh
       - run: tests/test-setup.sh
       - run: tests/test-install.sh
       - name: Every Brewfile entry still exists
