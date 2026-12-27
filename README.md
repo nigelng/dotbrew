@@ -55,6 +55,10 @@ Optional: setup ends by offering to sign in to GitLab with `glab`, which asks fo
 | Rex | `cmd+shift+d` | Dev layout: lazygit, terminal and yazi floats |
 | Rex | `cmd+shift+g` / `t` / `e` | Toggle lazygit / terminal / yazi |
 | Rex | `cmd+shift+o`, or `browse` in zsh | Find files with previews |
+| zsh | `lg`, `y` | lazygit, yazi; the shell follows to the folder you quit in |
+| zsh | `ll`, `la`, `lla`, `lt` | eza listings: long, all, both, tree |
+| zsh | `G…`, such as `Gws` | git aliases from zimfw; `G?` looks them up |
+| zsh | `wo`, `cls`, `collect-garbage` | Go to `~/Workspaces`, clear the screen, remove Homebrew's old versions and cache |
 | lazygit | `ctrl+v` | View the selected file |
 | Neovim | `space g g`, `space -` | lazygit, yazi |
 

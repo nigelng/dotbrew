@@ -84,6 +84,17 @@ touch "$BREW_LOG"
 [ ! -s "$BREW_LOG" ] || fail "second run installed again: $(cat "$BREW_LOG")"
 [ "$first" = "$(snapshot)" ] || fail "second run changed files"
 
+# The aliases load, and lg follows lazygit to the folder it quit in.
+# shellcheck disable=SC2016 # for the stub to expand
+printf '#!/bin/bash\nprintf %%s "$HOME/apps" >"$LAZYGIT_NEW_DIR_FILE"\n' >"$HOME/bin/lazygit"
+chmod +x "$HOME/bin/lazygit"
+mkdir -p "$HOME/apps"
+# shellcheck disable=SC2016 # for zsh to expand
+out=$(HOMEBREW_PREFIX="$STUB_PREFIX" zsh -fc 'source "$HOME/.config/zsh/dotbrew.zsh"; alias; lg; pwd' 2>/dev/null)
+for line in ls=eza "ll='eza -l'" "collect-garbage='brew cleanup --prune=all'" "$HOME/apps"; do
+  grep -qxF "$line" <<<"$out" || fail "zsh setup lacks: $line"
+done
+
 touch "$HOME/.gitconfig"
 git config --global user.name test
 grep -q "name = test" "$repo/home/.config/git/config" && fail "git config --global wrote into the repo"
