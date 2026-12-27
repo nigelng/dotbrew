@@ -33,6 +33,7 @@ case "$1 ${2:-}" in
       zsh-*) stub "$STUB_PREFIX/share/$3/$3.zsh" '' ;;
       powerlevel10k) stub "$STUB_PREFIX/share/$3/$3.zsh-theme" '' ;;
       pam-reattach) stub "$STUB_PREFIX/lib/pam/pam_reattach.so" '' ;;
+      git-delta) stub "$(dirname "$0")/delta" '#!/bin/bash' ;;
       yazi) stub "$(dirname "$0")/ya" '#!/bin/bash' ;;
       claude-code) stub "$(dirname "$0")/claude" '#!/bin/bash' ;;
       *) stub "$(dirname "$0")/$3" '#!/bin/bash' ;;
@@ -63,9 +64,9 @@ before=$(snapshot)
 
 [ ! -e "$BREW_LOG" ] || fail "dry run installed something"
 
-# dotfiles also installs what dotbrew.zsh loads, and the zimfw modules.
+# dotfiles also installs what dotbrew.zsh and the git config use, and the zimfw modules.
 /bin/bash "$repo/setup.sh" dotfiles >/dev/null
-for pkg in direnv eza fzf vivid zoxide zsh-autosuggestions zsh-history-substring-search \
+for pkg in direnv eza fnm fzf git-delta git-lfs vivid zoxide zsh-autosuggestions zsh-history-substring-search \
   zsh-syntax-highlighting powerlevel10k zimfw; do
   grep -qx -e "--formula $pkg" "$BREW_LOG" || fail "dotfiles did not install $pkg"
 done
@@ -118,7 +119,8 @@ out=$(PATH="$HOME/bare:$system" STUB_PREFIX="$HOME/none" /bin/bash "$repo/setup.
 grep -q '^==> gitlab' <<<"$out" || fail "plain run did not reach the last step"
 grep -q '^==> upgrade' <<<"$out" && fail "plain run includes upgrade"
 grep -q 'brew install' <<<"$out" && fail "previews an install that the brew step covers"
-out=$(PATH="$HOME/bare:$system" /bin/bash "$repo/setup.sh" --dry-run claude 2>&1) || fail "dry run of claude: $out"
+out=$(PATH="$HOME/bare:$system" /bin/bash "$repo/setup.sh" --dry-run claude gitlab 2>&1) || fail "dry run of claude and gitlab: $out"
+grep -q 'would run: brew install --formula glab' <<<"$out" || fail "dry run hides the glab install: $out"
 grep -q 'would run: brew install --cask claude-code' <<<"$out" || fail "dry run hides an install: $out"
 
 # Steps run on their own install the tool they need, or warn and move on.
@@ -132,6 +134,22 @@ done
 out=$(bare runtimes claude openwith gitlab) || fail "steps did not install their tools: $out"
 [ "$(sort "$BREW_LOG" | tr '\n' ,)" = "--cask claude-code,--formula duti,--formula fnm,--formula glab,--formula uv,--formula yazi," ] ||
   fail "wrong installs: $(cat "$BREW_LOG")"
+
+# Removing a package's line from the Brewfile opts out of installing it.
+mkdir -p "$HOME/optout" "$HOME/optout-bin"
+cp -R "$repo/setup.sh" "$repo/home" "$repo/config" "$HOME/optout/"
+grep -vE '^(brew "glab"|cask "claude-code")' "$repo/Brewfile" >"$HOME/optout/Brewfile"
+cp "$HOME/bare/brew" "$HOME/optout-bin/brew"
+: >"$BREW_LOG"
+optout() { PATH="$HOME/optout-bin:$system" /bin/bash "$HOME/optout/setup.sh" "$@" claude gitlab 2>&1 </dev/null; }
+out=$(optout) || fail "opted-out packages count as a failure: $out"
+grep -q 'warning:' <<<"$out" && fail "warns about an opted-out package: $out"
+for pkg in glab claude-code; do
+  grep -q "$pkg is not in the Brewfile; skipping" <<<"$out" || fail "no skip line for $pkg: $out"
+done
+[ ! -s "$BREW_LOG" ] || fail "installed an opted-out package: $(cat "$BREW_LOG")"
+out=$(optout --dry-run) || fail "dry run with opted-out packages: $out"
+grep -q 'brew install' <<<"$out" && fail "previews an opted-out install: $out"
 
 # touchid: a stub sudo that only writes the stand-in for sudo_local.
 export DOTBREW_SUDO_LOCAL="$HOME/sudo_local"

@@ -42,7 +42,8 @@ Steps (default: all, in this order):
 Only when named:
   upgrade   update the Brewfile packages, yazi add-ons and nng-kit plugins
 
-A step installs the tools it needs when they are missing.
+A step installs the tools it needs when they are missing, if the Brewfile
+lists them.
 EOF
 }
 
@@ -66,12 +67,17 @@ run() {
 
 brew_prefix() { brew --prefix 2>/dev/null || echo /opt/homebrew; }
 
-# need <Brewfile package> test...: install the package when the test fails.
-# Fails, with a warning, when the test still fails after that.
+# need <Brewfile package> test...: install the package when the test fails, but
+# only if the Brewfile lists it; removing its line opts out.
+# Fails when the test still fails after that, with a warning if it is listed.
 need() {
   local pkg=$1 kind=--formula
   shift
   if "$@" >/dev/null 2>&1; then return 0; fi
+  if ! grep -qE "^(brew|cask) \"$pkg\"" "$REPO/Brewfile"; then
+    info "$pkg is not in the Brewfile; skipping"
+    return 1
+  fi
   if grep -q "^cask \"$pkg\"" "$REPO/Brewfile"; then kind=--cask; fi
   if [ "$DRY_RUN" = 1 ]; then
     # After the brew step's preview, count the package as installed.
@@ -264,14 +270,16 @@ seed_file() {
   fi
 }
 
-# What dotbrew.zsh loads. It skips what is missing, so a shell always starts.
+# What dotbrew.zsh and the git config use. dotbrew.zsh skips what is missing, so
+# a shell always starts.
 shell_tools() {
   local prefix tool zimfw zim_home="$HOME/.local/share/zim" zimrc="$HOME/.config/zsh/zimrc"
   prefix=$(brew_prefix)
   zimfw="$prefix/opt/zimfw/share/zimfw.zsh"
-  for tool in direnv eza fzf vivid zoxide; do
+  for tool in direnv eza fnm fzf git-lfs vivid zoxide; do
     need "$tool" have "$tool" || true
   done
+  need git-delta have delta || true
   for tool in zsh-autosuggestions zsh-history-substring-search zsh-syntax-highlighting; do
     need "$tool" test -r "$prefix/share/$tool/$tool.zsh" || true
   done
@@ -485,7 +493,7 @@ step_macos() {
 
 step_touchid() {
   local target=${DOTBREW_SUDO_LOCAL:-/etc/pam.d/sudo_local} module=/usr/local/lib/pam/pam_reattach.so
-  local tid="auth sufficient pam_tid.so" src tmp
+  local tid="auth sufficient pam_tid.so" content src tmp
   if grep -qsE '^auth.*pam_tid' "$target"; then
     if grep -qE '^auth.*pam_reattach' "$target"; then
       info "already on"
@@ -503,28 +511,29 @@ step_touchid() {
     return 0
   fi
   src="$(brew_prefix)/lib/pam/pam_reattach.so"
-  tmp=$(mktemp)
+  content=$tid
   if need pam-reattach test -r "$src"; then
     # sudo loads this as root, so use a root-owned copy: the Homebrew one can
     # be replaced by anything running as you.
     run sudo install -d -o root -g wheel -m 755 "$(dirname "$module")"
     run sudo install -o root -g wheel -m 444 "$src" "$module"
-    echo "auth optional $module" >>"$tmp"
+    content="auth optional $module"$'\n'"$tid"
   elif [ -e "$target" ]; then
-    rm -f "$tmp"
     return 0
   fi
-  echo "$tid" >>"$tmp"
+  # Written last: anything running as you could change it while brew installs.
+  tmp=$(mktemp)
+  printf '%s\n' "$content" >"$tmp"
   run sudo install -o root -g wheel -m 444 "$tmp" "$target"
   rm -f "$tmp"
 }
 
 step_gitlab() {
+  need glab have glab || return 0
   if [ "$DRY_RUN" = 1 ]; then
     info "would offer to sign in to GitLab"
     return 0
   fi
-  need glab have glab || return 0
   if glab auth status >/dev/null 2>&1; then
     info "already signed in"
     return 0

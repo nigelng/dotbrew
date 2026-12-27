@@ -25,7 +25,7 @@ cd ~/Workspaces/dotbrew
 ./setup.sh
 ```
 
-It asks for your git details at the start and your password for Touch ID near the end. Homebrew may also ask for it, for example to install Google Drive. Run single steps with `./setup.sh brew dotfiles`; `./setup.sh --help` lists them. A step installs the tools it needs if they are missing. A re-run adds missing packages and config links. It also applies the macOS preferences and default apps again, and may move Node 24 and Yarn to newer releases.
+It asks for your git details at the start and your password for Touch ID near the end. Homebrew may also ask for it, for example to install Google Drive. Run single steps with `./setup.sh brew dotfiles`; `./setup.sh --help` lists them. A step installs the tools it needs if they are missing and in the `Brewfile`. A re-run adds missing packages and config links. It also applies the macOS preferences and default apps again, and may move Node 24 and Yarn to newer releases.
 
 Keep the clone where it is, because the config files are links into it.
 
