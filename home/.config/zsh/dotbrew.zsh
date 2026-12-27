@@ -14,6 +14,21 @@ typeset -U path fpath
 export DIRENV_LOG_FORMAT=
 (( $+commands[direnv] )) && emulate zsh -c "$(direnv export zsh)"
 
+# Build zimfw's init.zsh when it is missing or old, and say so when that is not
+# possible. Also before the instant prompt, because it may print.
+ZIM_CONFIG_FILE="$HOME/.config/zsh/zimrc"
+ZIM_HOME="$HOME/.local/share/zim"
+() {
+  local zimfw="$HOMEBREW_PREFIX/opt/zimfw/share/zimfw.zsh" repo=$1 problem
+  if [[ -r $zimfw ]]; then
+    [[ $ZIM_HOME/init.zsh -nt $ZIM_CONFIG_FILE ]] || source "$zimfw" init -q
+    [[ -r $ZIM_HOME/init.zsh ]] || problem='zimfw modules are missing'
+  elif grep -qs '^brew "zimfw"' "$repo/Brewfile"; then # no such line: opted out
+    problem='zimfw is not installed'
+  fi
+  [[ -z $problem ]] || print -ru2 -- "dotbrew: $problem, so the G* git aliases are off. Fix: ${(q-)repo}/setup.sh dotfiles"
+} "${${(%):-%x}:A:h:h:h:h}"
+
 if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
   source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
 fi
@@ -29,14 +44,7 @@ bindkey -e
 
 # zimfw: G* git aliases, completion, terminal titles.
 zstyle ':zim:git' aliases-prefix 'G'
-ZIM_CONFIG_FILE="$HOME/.config/zsh/zimrc"
-ZIM_HOME="$HOME/.local/share/zim"
-_zimfw="$HOMEBREW_PREFIX/opt/zimfw/share/zimfw.zsh"
-if [[ -r $_zimfw ]]; then
-  [[ $ZIM_HOME/init.zsh -nt $ZIM_CONFIG_FILE ]] || source "$_zimfw" init -q
-  [[ -r $ZIM_HOME/init.zsh ]] && source "$ZIM_HOME/init.zsh"
-fi
-unset _zimfw
+[[ -r $HOMEBREW_PREFIX/opt/zimfw/share/zimfw.zsh && -r $ZIM_HOME/init.zsh ]] && source "$ZIM_HOME/init.zsh"
 
 (( $+commands[fzf] )) && source <(fzf --zsh)
 (( $+commands[zoxide] )) && eval "$(zoxide init zsh)"

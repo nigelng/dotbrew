@@ -95,6 +95,17 @@ for line in ls=eza "ll='eza -l'" "collect-garbage='brew cleanup --prune=all'" "$
   grep -qxF "$line" <<<"$out" || fail "zsh setup lacks: $line"
 done
 
+# A shell without zimfw or its modules says so once, with the fix.
+# shellcheck disable=SC2016 # for zsh to expand
+zsh_start() { HOMEBREW_PREFIX=$1 zsh -fc 'source "$HOME/.config/zsh/dotbrew.zsh"' 2>&1 | grep '^dotbrew:' || true; }
+fix="so the G* git aliases are off. Fix: $repo/setup.sh dotfiles"
+[ -z "$(zsh_start "$STUB_PREFIX")" ] || fail "zimfw warning although it is set up"
+[ "$(zsh_start "$HOME/none")" = "dotbrew: zimfw is not installed, $fix" ] || fail "no warning without zimfw"
+mv "$HOME/.local/share/zim" "$HOME/zim-aside"
+[ "$(ZIM_FAILS=1 zsh_start "$STUB_PREFIX")" = "dotbrew: zimfw modules are missing, $fix" ] || fail "no warning without the zimfw modules"
+[ -z "$(zsh_start "$STUB_PREFIX")" ] || fail "zimfw warning although the shell built init.zsh"
+[ -e "$HOME/.local/share/zim/init.zsh" ] || fail "the shell did not build init.zsh"
+
 touch "$HOME/.gitconfig"
 git config --global user.name test
 grep -q "name = test" "$repo/home/.config/git/config" && fail "git config --global wrote into the repo"
@@ -152,6 +163,13 @@ cp -R "$repo/setup.sh" "$repo/home" "$repo/config" "$HOME/optout/"
 grep -vE '^(brew "glab"|cask "claude-code")' "$repo/Brewfile" >"$HOME/optout/Brewfile"
 cp "$HOME/bare/brew" "$HOME/optout-bin/brew"
 : >"$BREW_LOG"
+# Leaving zimfw out of the Brewfile also turns its warning off.
+mkdir -p "$HOME/quiet/home/.config/zsh"
+cp "$repo/home/.config/zsh/dotbrew.zsh" "$HOME/quiet/home/.config/zsh/"
+echo '# brew "zimfw"' >"$HOME/quiet/Brewfile"
+# shellcheck disable=SC2016 # for zsh to expand
+out=$(HOMEBREW_PREFIX="$HOME/none" zsh -fc 'source "$HOME/quiet/home/.config/zsh/dotbrew.zsh"' 2>&1) || true
+grep -q '^dotbrew:' <<<"$out" && fail "zimfw warning after opting out"
 optout() { PATH="$HOME/optout-bin:$system" /bin/bash "$HOME/optout/setup.sh" "$@" claude gitlab 2>&1 </dev/null; }
 out=$(optout) || fail "opted-out packages count as a failure: $out"
 grep -q 'warning:' <<<"$out" && fail "warns about an opted-out package: $out"
