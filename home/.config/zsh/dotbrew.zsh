@@ -49,12 +49,23 @@ if (( $+commands[eza] )); then
   alias ls=eza ll='eza -l' la='eza -a' lt='eza --tree' lla='eza -la'
 fi
 alias vim=nvim vimdiff='nvim -d' cls=clear wo='cd ~/Workspaces' Gcg='git gc'
+alias collect-garbage='brew cleanup --prune=all'
 
 # yazi, changing to its last directory on quit.
 y() {
   local tmp cwd
   tmp=$(mktemp -t yazi-cwd) || return
   yazi "$@" --cwd-file="$tmp"
+  cwd=$(<"$tmp")
+  [[ -n $cwd && $cwd != "$PWD" ]] && cd -- "$cwd"
+  rm -f -- "$tmp"
+}
+
+# lazygit, changing to its last repo or worktree on quit.
+lg() {
+  local tmp cwd
+  tmp=$(mktemp -t lazygit-cwd) || return
+  LAZYGIT_NEW_DIR_FILE="$tmp" lazygit "$@"
   cwd=$(<"$tmp")
   [[ -n $cwd && $cwd != "$PWD" ]] && cd -- "$cwd"
   rm -f -- "$tmp"
