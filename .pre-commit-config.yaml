@@ -11,4 +11,14 @@ repos:
         name: shellcheck
         entry: shellcheck
         language: system
-        files: \.sh$
+        files: (^home/\.local/bin/fview$|\.sh$)
+      - id: zsh-syntax
+        name: zsh syntax
+        entry: zsh -n
+        language: system
+        files: \.zsh$
+      - id: actionlint
+        name: actionlint
+        entry: actionlint
+        language: system
+        files: ^\.github/workflows/.*\.ya?ml$
