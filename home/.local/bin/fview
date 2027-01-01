@@ -46,7 +46,7 @@ if [[ -n $rev ]]; then
   # Check REV first so a bad hash, or a run outside a repo, is not reported
   # as a missing path. -q hides only the bad-ref message; git's own error
   # for "not a git repository" still reaches stderr.
-  if ! git rev-parse --verify -q "$rev^{commit}" >/dev/null; then
+  if [[ $rev == -* ]] || ! git rev-parse --verify -q "$rev^{commit}" >/dev/null; then
     echo "fview: $rev is not a valid commit" >&2
     exit 1
   fi
@@ -54,21 +54,34 @@ if [[ -n $rev ]]; then
   # anything older than a day here instead.
   # Per-user root, so a shared /tmp never mixes (or prunes) users' copies.
   tmproot="${TMPDIR:-/tmp}/fview-$(id -u)"
-  mkdir -p "$tmproot"
+  if [[ -L "$tmproot" ]]; then
+    echo "fview: refusing symlink temp root $tmproot" >&2
+    exit 1
+  fi
+  if [[ -e "$tmproot" && ( ! -d "$tmproot" || ! -O "$tmproot" ) ]]; then
+    echo "fview: refusing unsafe temp root $tmproot" >&2
+    exit 1
+  fi
+  install -d -m 700 "$tmproot"
   find "$tmproot" -mindepth 1 -maxdepth 1 -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
   tmpdir=$(mktemp -d "$tmproot/XXXXXX")
+  trap 'rm -rf "$tmpdir"' EXIT
   out="$tmpdir/${f##*/}"
   if ! git show "$rev:$f" >"$out" 2>/dev/null; then
     # Deleted in REV (lazygit commitFiles): show it as it was just before.
     if git show "$rev^:$f" >"$out" 2>/dev/null; then
       echo "fview: $f was deleted in $rev; showing $rev^" >&2
     else
-      rm -rf "$tmpdir"
       echo "fview: $f is not in $rev" >&2
       exit 1
     fi
   fi
   f=$out
+fi
+
+# Anchor leading-dash relative paths so viewers/openers never parse them as options.
+if [[ "$f" == -* ]]; then
+  f="./$f"
 fi
 
 if [[ -d "$f" ]]; then
@@ -90,8 +103,8 @@ fi
 # asynchronously (rex open / open).
 if [[ -n $rev ]]; then
   case $mode:$kind in
-    open:* | pager:image | pager:pdf) ;;
-    *) trap 'rm -rf "$tmpdir"' EXIT ;;
+    open:* | pager:image | pager:pdf) trap - EXIT ;;
+    *) ;;
   esac
 fi
 
@@ -103,7 +116,7 @@ page() {
 }
 
 open_file() {
-  if [[ -n ${REX_BLOCK:-} ]]; then
+  if [[ -n ${REX_BLOCK:-} ]] && command -v rex >/dev/null 2>&1; then
     rex open "$1"
   else
     open "$1"
@@ -136,13 +149,13 @@ case $mode in
         chafa -s "${FZF_PREVIEW_COLUMNS:-80}x${FZF_PREVIEW_LINES:-24}" -- "$f"
         ;;
       pdf)
-        pdftotext -l 3 "$f" -
+        pdftotext -l 3 -- "$f" -
         ;;
       tarball)
         bsdtar -tvf "$f"
         ;;
       archive)
-        7zz l "$f"
+        7zz l -p"" -- "$f"
         ;;
       *)
         bat --color=always --style=numbers,changes -- "$f"
@@ -168,7 +181,7 @@ case $mode in
         page bsdtar -tvf "$f"
         ;;
       archive)
-        page 7zz l "$f"
+        page 7zz l -p"" -- "$f"
         ;;
       *)
         bat --paging=always -- "$f"

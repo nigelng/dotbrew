@@ -63,38 +63,48 @@ alias collect-garbage='brew cleanup --prune=all'
 y() {
   local tmp cwd
   tmp=$(mktemp -t yazi-cwd) || return
-  yazi "$@" --cwd-file="$tmp"
-  cwd=$(<"$tmp")
-  [[ -n $cwd && $cwd != "$PWD" ]] && cd -- "$cwd"
-  rm -f -- "$tmp"
+  {
+    yazi "$@" --cwd-file="$tmp"
+    cwd=$(<"$tmp")
+    [[ -n $cwd && $cwd != "$PWD" && -d $cwd ]] && builtin cd -- "$cwd"
+  } always {
+    rm -f -- "$tmp"
+  }
 }
 
 # lazygit, changing to its last repo or worktree on quit.
 lg() {
   local tmp cwd
   tmp=$(mktemp -t lazygit-cwd) || return
-  LAZYGIT_NEW_DIR_FILE="$tmp" lazygit "$@"
-  cwd=$(<"$tmp")
-  [[ -n $cwd && $cwd != "$PWD" ]] && cd -- "$cwd"
-  rm -f -- "$tmp"
+  {
+    LAZYGIT_NEW_DIR_FILE="$tmp" lazygit "$@"
+    cwd=$(<"$tmp")
+    [[ -n $cwd && $cwd != "$PWD" && -d $cwd ]] && builtin cd -- "$cwd"
+  } always {
+    rm -f -- "$tmp"
+  }
 }
 
 # browse [dir]: fzf file list with fview previews.
 browse() {
-  fd --type f --hidden --exclude .git . "${1:-$PWD}" | fzf --preview 'fview {}' --preview-window right,60% \
-    --bind 'enter:execute(fview --pager {})' --bind 'ctrl-e:execute(nvim {})' \
-    --bind 'ctrl-o:execute-silent(rex open {} 2>/dev/null || open {})'
+  fd --type f --hidden --exclude .git -- . "${1:-$PWD}" | fzf --preview 'fview -- {}' --preview-window right,60% \
+    --bind 'enter:execute(fview --pager -- {})' --bind 'ctrl-e:execute(nvim -- {})' \
+    --bind 'ctrl-o:execute-silent(fview --open -- {})'
 }
 
 [[ -n $REX_BIN_DIR && -d $REX_BIN_DIR ]] && path=("$REX_BIN_DIR" $path)
-source "$HOME/.config/zsh/rexdev.zsh"
+[[ -r "$HOME/.config/zsh/rexdev.zsh" ]] && source "$HOME/.config/zsh/rexdev.zsh"
 
 for _f in zsh-autosuggestions zsh-syntax-highlighting zsh-history-substring-search; do
   [[ -r $HOMEBREW_PREFIX/share/$_f/$_f.zsh ]] && source "$HOMEBREW_PREFIX/share/$_f/$_f.zsh"
 done
 unset _f
-bindkey '^[[A' history-substring-search-up
-bindkey '^[[B' history-substring-search-down
+if (( $+widgets[history-substring-search-up] )); then
+  bindkey '^[[A' history-substring-search-up
+  bindkey '^[[B' history-substring-search-down
+  [[ -n ${terminfo[kcuu1]:-} ]] && bindkey "$terminfo[kcuu1]" history-substring-search-up
+  [[ -n ${terminfo[kcud1]:-} ]] && bindkey "$terminfo[kcud1]" history-substring-search-down
+fi
 bindkey '^B' backward-word
 bindkey '^F' forward-word
 
