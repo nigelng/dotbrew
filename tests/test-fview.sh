@@ -88,11 +88,14 @@ mkdir -p "$work/fixtures/adir"
 printf '{}\n' >"$work/fixtures/ok.json"
 printf 'not json\n' >"$work/fixtures/bad.json"
 printf 'x\n' >"$work/fixtures/note.md"
+printf 'x\n' >"$work/fixtures/NOTE.MD"
 printf 'x\n' >"$work/fixtures/readme.txt"
 printf 'x\n' >"$work/fixtures/doc.pdf"
 printf 'x\n' >"$work/fixtures/sample.png"
 printf 'x\n' >"$work/fixtures/sample.zip"
 printf 'x\n' >"$work/fixtures/sample.tar.gz"
+# >1 MiB JSON file to verify preview skips jq and falls back to capped bat.
+dd if=/dev/zero bs=1024 count=1025 2>/dev/null | tr '\0' ' ' >"$work/fixtures/big.json"
 
 run() {
   local style=$1 cols=$2 lines=$3 rexblock=$4
@@ -122,8 +125,10 @@ assert() {
 
 dir=$work/fixtures/adir
 md=$work/fixtures/note.md
+md_upper=$work/fixtures/NOTE.MD
 ok=$work/fixtures/ok.json
 bad=$work/fixtures/bad.json
+big=$work/fixtures/big.json
 txt=$work/fixtures/readme.txt
 pdf=$work/fixtures/doc.pdf
 png=$work/fixtures/sample.png
@@ -136,12 +141,18 @@ assert "preview directory -> eza" "eza --tree -L 2 --color=always --icons -- $di
 run "$STYLE" 100 40 "" "$md"
 assert "preview .md -> glow" "glow -s $STYLE -w 100 -- $md"
 
+run "$STYLE" 100 40 "" "$md_upper"
+assert "preview .MD (case-insensitive) -> glow" "glow -s $STYLE -w 100 -- $md_upper"
+
 run "$STYLE" "" "" "" "$ok"
 assert "preview .json -> jq" "jq -C . -- $ok"
 
 run "$STYLE" "" "" "" "$bad"
-assert "preview bad .json -> bat fallback" "jq -C . -- $bad
-bat --color=always --style=numbers,changes -- $bad"
+assert "preview bad .json -> capped bat fallback" "jq -C . -- $bad
+bat --color=always --style=numbers,changes --line-range :200 -- $bad"
+
+run "$STYLE" "" "" "" "$big"
+assert "preview large .json (>1 MiB) -> capped bat (skips jq)" "bat --color=always --style=numbers,changes --line-range :200 -- $big"
 
 run "$STYLE" 100 40 "" "$png"
 assert "preview image -> chafa" "chafa -s 100x40 -- $png"
@@ -156,7 +167,10 @@ run "$STYLE" "" "" "" "$tgz"
 assert "preview tarball -> bsdtar" "bsdtar -tvf $tgz"
 
 run "$STYLE" "" "" "" "$txt"
-assert "preview other -> bat" "bat --color=always --style=numbers,changes -- $txt"
+assert "preview other -> capped bat" "bat --color=always --style=numbers,changes --line-range :200 -- $txt"
+
+run "$STYLE" "" "" "" --pager "$txt"
+assert "pager other -> uncapped bat" "bat --paging=always -- $txt"
 
 run "$STYLE" "" "" block --open "$txt"
 assert "open inside Rex -> rex open" "rex open $txt"

@@ -180,10 +180,11 @@ rex.action{
   category = "Files",
   run = function(ctx)
     local dir = block_dir(ctx.block_id)
+    local browse_bin = (os.getenv("HOME") or "~") .. "/.local/bin/browse"
     local split, err = rex.session.new_split{
       session_id = ctx.session_id, anchor_id = ctx.block_id,
       direction = "horizontal", side = "after", ratio = 0.45, focus = true,
-      layout = { block = { flavor = SHELL, label = "browse", options = { command = { "zsh", "-ic", "browse" }, cwd = dir } } },
+      layout = { block = { flavor = SHELL, label = "browse", options = { command = { browse_bin }, cwd = dir } } },
     }
     if err ~= nil then error(err, 0) end
     return { browse = split.block_ids[1], cwd = dir }

@@ -87,8 +87,8 @@ fi
 if [[ -d "$f" ]]; then
   kind=dir
 else
-  base=$(printf '%s' "${f##*/}" | tr '[:upper:]' '[:lower:]')
-  case "$base" in
+  shopt -s nocasematch
+  case "${f##*/}" in
     *.tar | *.tar.gz | *.tgz | *.tar.xz | *.txz | *.tar.bz2 | *.tbz | *.tbz2 | *.tar.zst | *.tzst) kind=tarball ;;
     *.md | *.markdown) kind=md ;;
     *.json) kind=json ;;
@@ -97,6 +97,7 @@ else
     *.zip | *.7z | *.gz | *.xz | *.bz2 | *.zst | *.rar) kind=archive ;;
     *) kind=other ;;
   esac
+  shopt -u nocasematch
 fi
 
 # Temp copies are removed on exit, except when another app opens them
@@ -141,8 +142,11 @@ case $mode in
         fi
         ;;
       json)
-        if ! jq -C . -- "$f"; then
-          bat --color=always --style=numbers,changes -- "$f"
+        size=$(/usr/bin/stat -L -f '%z' "$f" 2>/dev/null || stat -L -c '%s' "$f" 2>/dev/null || echo 0)
+        if [[ $size -le 1048576 ]] && jq -C . -- "$f"; then
+          :
+        else
+          bat --color=always --style=numbers,changes --line-range ":${FVIEW_PREVIEW_LINES:-200}" -- "$f"
         fi
         ;;
       image)
@@ -158,7 +162,7 @@ case $mode in
         7zz l -p"" -- "$f"
         ;;
       *)
-        bat --color=always --style=numbers,changes -- "$f"
+        bat --color=always --style=numbers,changes --line-range ":${FVIEW_PREVIEW_LINES:-200}" -- "$f"
         ;;
     esac
     ;;

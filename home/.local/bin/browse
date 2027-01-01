@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# browse [dir]: fzf file list with fview previews.
+set -euo pipefail
+
+# Ensure ~/.local/bin and Homebrew are on PATH when invoked directly (e.g. from Rex).
+for _p in /usr/local/bin /opt/homebrew/bin "$HOME/.local/bin"; do
+  if [[ -d $_p && ":$PATH:" != *":$_p:"* ]]; then
+    PATH="$_p:$PATH"
+  fi
+done
+export PATH
+
+: "${FZF_DEFAULT_OPTS:=--color=bg+:#313244,bg:#1e1e2e,fg:#cdd6f4,fg+:#cdd6f4,hl:#f38ba8,hl+:#f38ba8,spinner:#f5e0dc,header:#f38ba8,info:#cba6f7,pointer:#f5e0dc,marker:#f5e0dc,prompt:#cba6f7}"
+export FZF_DEFAULT_OPTS
+
+rc=0
+fd --type f --hidden --exclude .git -- . "${1:-$PWD}" |
+  fzf --preview 'fview -- {}' --preview-window right,60% \
+    --bind 'enter:execute(fview --pager -- {})' \
+    --bind 'ctrl-e:execute(nvim -- {})' \
+    --bind 'ctrl-o:execute-silent(fview --open -- {})' || rc=$?
+# 130: Esc/Ctrl-C in fzf; 141: fd closed by SIGPIPE after early exit.
+[[ $rc -eq 0 || $rc -eq 130 || $rc -eq 141 ]] || exit "$rc"
