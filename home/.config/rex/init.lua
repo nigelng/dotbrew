@@ -9,7 +9,7 @@ rex.set("resume.trust.claude.dir", { "~/Workspaces" })
 
 -- True when dir or a parent holds a .git (directory or worktree file).
 local function in_git(dir)
-  local d = dir
+  local d = dir and dir:gsub("/+$", "")
   while d and d ~= "" do
     local f = io.open(d .. "/.git", "r")
     if f then f:close(); return true end
@@ -178,15 +178,13 @@ rex.action{
   name = "browse",
   title = "Browse files (fzf + previews)",
   category = "Files",
-  run = function(ctx, args)
-    local proc = rex.block.call(TERMINAL, "process", { block_id = ctx.block_id }) or {}
-    local dir = (proc.foreground and proc.foreground.cwd)
-      or (proc.ancestors and proc.ancestors[1] and proc.ancestors[1].cwd)
-      or proc.home
+  run = function(ctx)
+    local dir = block_dir(ctx.block_id)
+    local browse_bin = (os.getenv("HOME") or "~") .. "/.local/bin/browse"
     local split, err = rex.session.new_split{
       session_id = ctx.session_id, anchor_id = ctx.block_id,
       direction = "horizontal", side = "after", ratio = 0.45, focus = true,
-      layout = { block = { flavor = SHELL, label = "browse", options = { command = { "zsh", "-ic", "browse" }, cwd = dir } } },
+      layout = { block = { flavor = SHELL, label = "browse", options = { command = { browse_bin }, cwd = dir } } },
     }
     if err ~= nil then error(err, 0) end
     return { browse = split.block_ids[1], cwd = dir }

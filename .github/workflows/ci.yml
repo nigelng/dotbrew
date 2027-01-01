@@ -5,6 +5,9 @@ on:
   pull_request:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -12,14 +15,52 @@ jobs:
     outputs:
       docs_only: ${{ steps.changes.outputs.docs_only }}
     steps:
+      # actions/checkout@v7
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - run: sudo apt-get update && sudo apt-get install -y shellcheck zsh
-      - run: shellcheck install.sh setup.sh tests/*.sh home/.local/bin/fview
-      - run: for f in home/.config/zsh/*.zsh; do zsh -n "$f"; done
-      - run: tests/check-pii.sh
+      - name: Install lint tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh lua5.4
+      - name: Shellcheck scripts
+        run: shellcheck install.sh setup.sh tests/*.sh home/.local/bin/fview home/.local/bin/browse
+      - name: Check zsh syntax
+        run: for f in home/.config/zsh/*.zsh; do zsh -n "$f"; done
+      - name: Check Lua syntax
+        run: for f in home/.config/*/*.lua; do luac -p "$f"; done
+      - name: Validate JSON, TOML and YAML configs
+        run: |
+          python3 -c '
+          import json, pathlib, tomllib
+          for p in sorted(pathlib.Path(".").rglob("*.json")):
+              if ".git" not in p.parts:
+                  json.loads(p.read_text())
+          for p in sorted(pathlib.Path(".").rglob("*.toml")):
+              if ".git" not in p.parts:
+                  tomllib.loads(p.read_text())
+          '
+          for f in \
+            .pre-commit-config.yaml \
+            .github/workflows/ci.yml \
+            home/.config/eza/theme.yml \
+            "home/Library/Application Support/lazygit/config.yml"; do
+            yq eval '.' "$f" >/dev/null
+          done
+      - name: Check workflow syntax (actionlint)
+        run: |
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          url="https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz"
+          sha256="8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+          curl -fsSL --proto '=https' --tlsv1.2 "$url" -o "$tmp/actionlint.tar.gz"
+          printf '%s  %s\n' "$sha256" "$tmp/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/actionlint.tar.gz" -C "$tmp" actionlint
+          "$tmp/actionlint"
+      - name: PII check and unit tests
+        run: |
+          tests/check-pii.sh
+          tests/test-check-pii.sh
+          tests/test-fview.sh
       - name: Check for a docs-only change
         id: changes
         env:
@@ -27,7 +68,7 @@ jobs:
           BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
         run: |
           # If the diff fails, the macOS job runs.
-          if git diff --quiet "$BASE" HEAD -- . ':!*.md' ':!LICENSE'; then
+          if git diff --quiet "$BASE" HEAD -- . ':!README.md' ':!LICENSE'; then
             echo "docs_only=true" >>"$GITHUB_OUTPUT"
           fi
   macos:
@@ -36,12 +77,16 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
+      # actions/checkout@v7
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - run: tests/test-setup.sh
       - run: tests/test-install.sh
+      - run: tests/test-fview.sh
       - name: Every Brewfile entry still exists
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
           brew bundle list --formula --file Brewfile | xargs brew info --formula >/dev/null
           brew bundle list --cask --file Brewfile | xargs brew info --cask >/dev/null

@@ -15,14 +15,19 @@ die() {
 }
 
 have_brew() {
-  local b
   command -v brew >/dev/null 2>&1 && return 0
-  for b in $BREW_PATHS; do [ -x "$b" ] && return 0; done
-  return 1
+  (
+    set -f
+    for b in $BREW_PATHS; do [ -x "$b" ] && exit 0; done
+    exit 1
+  )
 }
 
 dry_run() {
-  case " $* " in *" --dry-run "* | *" -n "*) return 0 ;; esac
+  local arg
+  for arg in "$@"; do
+    case $arg in --dry-run | -n) return 0 ;; esac
+  done
   return 1
 }
 
@@ -40,8 +45,9 @@ offer_brew() {
   if dry_run "$@"; then return 0; fi
   echo "Homebrew is missing. If your company provides its own, answer no and use that."
   read -r -p "Install Homebrew now with its official installer? [y/N] " answer || answer=
-  case $answer in y | Y | yes) ;; *) return 0 ;; esac
-  script=$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh) ||
+  case $answer in y | Y | yes | Yes | YES) ;; *) return 0 ;; esac
+  script=$(curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 60 \
+    https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh) ||
     die "could not download the Homebrew installer"
   /bin/bash -c "$script" || die "the Homebrew install failed (see above)"
 }
@@ -54,8 +60,9 @@ main() {
     die "Homebrew is missing. Install it from https://brew.sh, then run this again."
 
   if [ ! -e "$DIR" ]; then
-    git clone "$URL" "$DIR" || die "could not clone $URL"
-  elif [ "$(norm_url "$(git -C "$DIR" config --get remote.origin.url 2>/dev/null)")" != "$(norm_url "$URL")" ]; then
+    git clone -- "$URL" "$DIR" || die "could not clone $URL"
+  elif [ ! -e "$DIR/.git" ] ||
+    [ "$(norm_url "$(git -C "$DIR" config --get remote.origin.url 2>/dev/null)")" != "$(norm_url "$URL")" ]; then
     die "$DIR exists but is not a clone of $URL. Move it, or set DOTBREW_DIR."
   elif [ "$(git -C "$DIR" symbolic-ref -q HEAD)" != refs/heads/main ]; then
     die "$DIR is not on main. Run 'git switch main' there, or run its setup.sh directly."

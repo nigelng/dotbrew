@@ -10,7 +10,7 @@ rexdev() {
   -w BRANCH  open in a new Rex tab on a worktree at <repo>.worktrees/<branch>
   -s         with -w, open a new Rex session instead of a tab
   -h         show this help"
-  [[ $1 == --help ]] && { print -r -- "$usage"; return 0; }
+  [[ ${1:-} == --help ]] && { print -r -- "$usage"; return 0; }
   while getopts "w:sh" opt; do
     case $opt in
       w) wt_branch=$OPTARG ;;
@@ -20,14 +20,19 @@ rexdev() {
     esac
   done
   shift $((OPTIND - 1))
+  (( $# > 1 )) && { print -u2 -r -- "$usage"; return 2; }
   (( new_session )) && [[ -z $wt_branch ]] && { print -u2 "rexdev: -s needs -w branch"; return 2; }
   (( $+commands[claude] )) || { print -u2 "rexdev: claude is not installed"; return 1; }
+  (( $+commands[rex] )) || { print -u2 "rexdev: rex is not installed"; return 1; }
   local dir=${1:-$PWD}; dir=${dir:A}
   [[ -n $REX_BLOCK ]] || { print -u2 "rexdev: run inside a Rex pane"; return 1; }
   [[ -d $dir ]] || { print -u2 "rexdev: not a directory: $dir"; return 1; }
   if [[ -n $wt_branch ]]; then
     # Rejects names git would read as options or that escape .worktrees/ (..).
-    git check-ref-format --branch "$wt_branch" >/dev/null || { print -u2 "rexdev: invalid branch name: $wt_branch"; return 2; }
+    if [[ $wt_branch == -* ]] || ! git check-ref-format --branch "$wt_branch" >/dev/null; then
+      print -u2 "rexdev: invalid branch name: $wt_branch"
+      return 2
+    fi
     local common repo wt
     common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir) || return
     repo=${common:h}
@@ -41,9 +46,9 @@ rexdev() {
       fi
     else
       if git -C "$repo" show-ref --verify --quiet "refs/heads/$wt_branch"; then
-        git -C "$repo" worktree add "$wt" "$wt_branch" || return
+        git -C "$repo" worktree add -- "$wt" "$wt_branch" || return
       else
-        git -C "$repo" worktree add -b "$wt_branch" "$wt" || return
+        git -C "$repo" worktree add -b "$wt_branch" -- "$wt" || return
       fi
     fi
     if (( new_session )); then

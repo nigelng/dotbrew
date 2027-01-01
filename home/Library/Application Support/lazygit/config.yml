@@ -25,13 +25,13 @@ customCommands:
     context: files
     output: none
     command: >-
-      if [ -n "$REX_BLOCK" ];
-      then rex window new view --cwd "$PWD" -- "$HOME/.local/bin/fview" --pager {{.SelectedPath | quote}};
-      else "$HOME/.local/bin/fview" --open {{.SelectedPath | quote}}; fi
+      if [ -n "$REX_BLOCK" ] && command -v rex >/dev/null 2>&1;
+      then rex window new view --cwd "$PWD" -- "$HOME/.local/bin/fview" --pager -- {{.SelectedPath | quote}};
+      else "$HOME/.local/bin/fview" --open -- {{.SelectedPath | quote}}; fi
   - key: <c-v>
     context: commitFiles
     output: none
     command: >-
-      if [ -n "$REX_BLOCK" ];
-      then rex window new view --cwd "$PWD" -- "$HOME/.local/bin/fview" --pager --rev {{.SelectedCommit.Hash}} {{.SelectedPath | quote}};
-      else "$HOME/.local/bin/fview" --open --rev {{.SelectedCommit.Hash}} {{.SelectedPath | quote}}; fi
+      if [ -n "$REX_BLOCK" ] && command -v rex >/dev/null 2>&1;
+      then rex window new view --cwd "$PWD" -- "$HOME/.local/bin/fview" --pager --rev {{.SelectedCommit.Hash | quote}} -- {{.SelectedPath | quote}};
+      else "$HOME/.local/bin/fview" --open --rev {{.SelectedCommit.Hash | quote}} -- {{.SelectedPath | quote}}; fi
