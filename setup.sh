@@ -98,7 +98,7 @@ need() {
     return 1
   fi
   info "$pkg is missing; installing it"
-  if brew install "$kind" "$pkg" && "$@" >/dev/null 2>&1; then return 0; fi
+  if HOMEBREW_NO_AUTO_UPDATE=1 brew install "$kind" "$pkg" && "$@" >/dev/null 2>&1; then return 0; fi
   warn "$pkg is missing and could not be installed; fix that, then re-run"
   return 1
 }
@@ -321,20 +321,51 @@ seed_file() {
 }
 
 # What dotbrew.zsh and the git config use. dotbrew.zsh skips what is missing, so
-# a shell always starts.
+# a shell always starts. Missing formulas are installed in one batch to avoid
+# paying Homebrew startup overhead once per tool.
 shell_tools() {
   local prefix tool zimfw zim_home="$HOME/.local/share/zim" zimrc="$HOME/.config/zsh/zimrc"
+  local -a missing=()
   prefix=$(brew_prefix)
   zimfw="$prefix/opt/zimfw/share/zimfw.zsh"
   for tool in direnv eza fnm fzf git-lfs vivid zoxide; do
-    need "$tool" have "$tool" || true
+    have "$tool" || { brewfile_kind "$tool" >/dev/null 2>&1 && missing+=("$tool"); } || true
   done
-  need git-delta have delta || true
+  have delta || { brewfile_kind git-delta >/dev/null 2>&1 && missing+=(git-delta); } || true
   for tool in zsh-autosuggestions zsh-history-substring-search zsh-syntax-highlighting; do
-    need "$tool" test -r "$prefix/share/$tool/$tool.zsh" || true
+    [ -r "$prefix/share/$tool/$tool.zsh" ] || { brewfile_kind "$tool" >/dev/null 2>&1 && missing+=("$tool"); } || true
   done
-  need powerlevel10k test -r "$prefix/share/powerlevel10k/powerlevel10k.zsh-theme" || true
-  need zimfw test -r "$zimfw" || return 0
+  [ -r "$prefix/share/powerlevel10k/powerlevel10k.zsh-theme" ] ||
+    { brewfile_kind powerlevel10k >/dev/null 2>&1 && missing+=(powerlevel10k); } || true
+  [ -r "$zimfw" ] || { brewfile_kind zimfw >/dev/null 2>&1 && missing+=(zimfw); } || true
+
+  if [ "${#missing[@]}" -gt 0 ]; then
+    if [ "$DRY_RUN" = 1 ]; then
+      [ "$BUNDLED" = 1 ] || run brew install --formula "${missing[@]}"
+    elif ! have brew; then
+      warn "missing shell tools (${missing[*]}) and Homebrew is not installed; fix that, then re-run"
+    else
+      info "installing missing shell tools: ${missing[*]}"
+      if ! HOMEBREW_NO_AUTO_UPDATE=1 brew install --formula "${missing[@]}"; then
+        # Batch failed: fall back per package so working tools still install.
+        for tool in "${missing[@]}"; do
+          case $tool in
+            git-delta) need git-delta have delta || true ;;
+            zsh-*) need "$tool" test -r "$prefix/share/$tool/$tool.zsh" || true ;;
+            powerlevel10k) need powerlevel10k test -r "$prefix/share/powerlevel10k/powerlevel10k.zsh-theme" || true ;;
+            zimfw) need zimfw test -r "$zimfw" || true ;;
+            *) need "$tool" have "$tool" || true ;;
+          esac
+        done
+      fi
+    fi
+  fi
+
+  if [ ! -r "$zimfw" ]; then
+    if [ "$DRY_RUN" = 0 ] || ! brewfile_kind zimfw >/dev/null 2>&1; then
+      return 0
+    fi
+  fi
   # Download the modules now, not in the first shell.
   if [ ! "$zim_home/init.zsh" -nt "$zimrc" ]; then
     # shellcheck disable=SC2016 # $1 is for zsh to expand
@@ -547,8 +578,22 @@ step_openwith() {
 # A preference that a management profile forces is ignored by macOS, not broken.
 pref() { run defaults write "$@" || warn "could not set $1 $2"; }
 
+# Read all existing keys for a defaults domain in one IPC call.
+# Sets EXISTING_PREF_KEYS (newline-wrapped) on success.
+read_pref_keys() {
+  local domain=$1 xml keys
+  if xml=$(defaults export "$domain" - 2>/dev/null | /usr/bin/plutil -convert xml1 -o - - 2>/dev/null) &&
+    grep -q '<plist' <<<"$xml"; then
+    keys=$(printf '%s\n' "$xml" | sed -nE 's/^	<key>(.+)<\/key>$/\1/p')
+    EXISTING_PREF_KEYS=$'\n'"$keys"$'\n'
+    return 0
+  fi
+  return 1
+}
+
 step_rex() {
-  local domain=com.superlogical.rex key type value
+  local domain=com.superlogical.rex key type value bulk=0 EXISTING_PREF_KEYS=""
+  if read_pref_keys "$domain"; then bulk=1; fi
   while IFS=$'\t' read -r key type value || [ -n "$key" ]; do
     case $key in '' | '#'*) continue ;; esac
     case $type in
@@ -563,7 +608,12 @@ step_rex() {
       continue
     fi
     # Keep whatever was chosen in Rex itself.
-    defaults read "$domain" "$key" >/dev/null 2>&1 || pref "$domain" "$key" "-$type" "$value"
+    if [ "$bulk" = 1 ]; then
+      case $EXISTING_PREF_KEYS in *$'\n'"$key"$'\n'*) continue ;; esac
+    elif defaults read "$domain" "$key" >/dev/null 2>&1; then
+      continue
+    fi
+    pref "$domain" "$key" "-$type" "$value"
   done <"$REPO/config/rex-settings.tsv"
   info "if Rex is open, quit and reopen it"
 }

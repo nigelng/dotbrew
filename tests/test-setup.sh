@@ -16,7 +16,7 @@ snapshot() { (cd "$HOME" && find . | sort && cat .zshrc .ssh/config) | shasum; }
 # A stub brew: Rex came from brew, 1Password from IT, the rest are missing.
 # "install" logs the package and adds a stand-in for it, or fails for those in
 # BREW_FAILS.
-export BREW_LOG="$HOME/brew.log" STUB_PREFIX="$HOME/brew"
+export BREW_LOG="$HOME/brew.log" BREW_CALLS="$HOME/brew-calls.log" STUB_PREFIX="$HOME/brew"
 mkdir -p "$HOME/bin" "$HOME/bare" "$STUB_PREFIX"
 cat >"$HOME/bin/brew" <<'EOF'
 #!/bin/bash
@@ -26,18 +26,23 @@ case "$1 ${2:-}" in
   "bundle install") echo "brew $*"; echo "skip:$HOMEBREW_BUNDLE_CASK_SKIP" ;;
   "--prefix ") echo "$STUB_PREFIX" ;;
   "install "*)
-    echo "$2 $3" >>"$BREW_LOG"
-    case " ${BREW_FAILS:-} " in *" $3 "* | *" all "*) exit 1 ;; esac
-    case $3 in
-      zimfw) stub "$STUB_PREFIX/opt/zimfw/share/zimfw.zsh" '[[ -z $ZIM_FAILS ]] && mkdir -p $ZIM_HOME && print -r -- "$* $ZIM_CONFIG_FILE" >$ZIM_HOME/init.zsh' ;;
-      zsh-*) stub "$STUB_PREFIX/share/$3/$3.zsh" '' ;;
-      powerlevel10k) stub "$STUB_PREFIX/share/$3/$3.zsh-theme" '' ;;
-      pam-reattach) stub "$STUB_PREFIX/lib/pam/pam_reattach.so" '' ;;
-      git-delta) stub "$(dirname "$0")/delta" '#!/bin/bash' ;;
-      yazi) stub "$(dirname "$0")/ya" '#!/bin/bash' ;;
-      claude-code) stub "$(dirname "$0")/claude" '#!/bin/bash' ;;
-      *) stub "$(dirname "$0")/$3" '#!/bin/bash' ;;
-    esac
+    kind=$2
+    shift 2
+    echo "$kind $*" >>"$BREW_CALLS"
+    for pkg in "$@"; do
+      echo "$kind $pkg" >>"$BREW_LOG"
+      case " ${BREW_FAILS:-} " in *" $pkg "* | *" all "*) exit 1 ;; esac
+      case $pkg in
+        zimfw) stub "$STUB_PREFIX/opt/zimfw/share/zimfw.zsh" '[[ -z $ZIM_FAILS ]] && mkdir -p $ZIM_HOME && print -r -- "$* $ZIM_CONFIG_FILE" >$ZIM_HOME/init.zsh' ;;
+        zsh-*) stub "$STUB_PREFIX/share/$pkg/$pkg.zsh" '' ;;
+        powerlevel10k) stub "$STUB_PREFIX/share/$pkg/$pkg.zsh-theme" '' ;;
+        pam-reattach) stub "$STUB_PREFIX/lib/pam/pam_reattach.so" '' ;;
+        git-delta) stub "$(dirname "$0")/delta" '#!/bin/bash' ;;
+        yazi) stub "$(dirname "$0")/ya" '#!/bin/bash' ;;
+        claude-code) stub "$(dirname "$0")/claude" '#!/bin/bash' ;;
+        *) stub "$(dirname "$0")/$pkg" '#!/bin/bash' ;;
+      esac
+    done
     ;;
 esac
 EOF
@@ -64,12 +69,15 @@ before=$(snapshot)
 
 [ ! -e "$BREW_LOG" ] || fail "dry run installed something"
 
-# dotfiles also installs what dotbrew.zsh and the git config use, and the zimfw modules.
+# dotfiles also installs what dotbrew.zsh and the git config use (in one batch), and the zimfw modules.
+: >"$BREW_CALLS"
 /bin/bash "$repo/setup.sh" dotfiles >/dev/null
+[ "$(wc -l <"$BREW_CALLS" | tr -d ' ')" = 1 ] || fail "dotfiles did not batch shell tool installs: $(cat "$BREW_CALLS")"
 for pkg in direnv eza fnm fzf git-delta git-lfs vivid zoxide zsh-autosuggestions zsh-history-substring-search \
   zsh-syntax-highlighting powerlevel10k zimfw; do
   grep -qx -e "--formula $pkg" "$BREW_LOG" || fail "dotfiles did not install $pkg"
 done
+[ -x "$HOME/.local/bin/browse" ] || fail "standalone browse script not linked/executable"
 [ "$(cat "$HOME/.local/share/zim/init.zsh")" = "init -q $HOME/.config/zsh/zimrc" ] || fail "zimfw modules not set up"
 [ "$(readlink "$HOME/.config/git/config")" = "$repo/home/.config/git/config" ] || fail "not linked"
 [ "$(cat "$HOME"/.local/state/dotbrew/backup/*/.config/git/config)" = old ] || fail "no backup"
@@ -241,17 +249,32 @@ out=$(/bin/bash "$repo/setup.sh" openwith)
 grep -qx 'duti -s app.cyan.markedit .md all' <<<"$out" || fail "Markdown app not set"
 grep -qx 'duti -s com.coteditor.CotEditor .py all' <<<"$out" || fail "code app not set"
 
-# rex: sets only what is unset, with the right types.
+# rex: sets only what is unset, with the right types, using a single defaults export.
 cat >"$HOME/bin/defaults" <<'EOF'
 #!/bin/bash
-case "$1 $3" in
-  "read Workspace.darkThemeID") echo my-own-theme ;;
-  read*) exit 1 ;;
+case "$1" in
+  export)
+    cat <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Workspace.darkThemeID</key>
+	<string>my-own-theme</string>
+</dict>
+</plist>
+PLIST
+    ;;
+  read)
+    echo "unexpected-defaults-read $*" >&2
+    exit 1
+    ;;
   *) echo "defaults $*" ;;
 esac
 EOF
 chmod +x "$HOME/bin/defaults"
-out=$(/bin/bash "$repo/setup.sh" rex)
+out=$(/bin/bash "$repo/setup.sh" rex 2>&1)
+grep -q 'unexpected-defaults-read' <<<"$out" && fail "step_rex fell back to per-key defaults read: $out"
 grep -qx 'defaults write com.superlogical.rex Workspace.terminalFontName -string IoskeleyMonoTerm Nerd Font Mono' <<<"$out" || fail "Rex font not set"
 grep -qx 'defaults write com.superlogical.rex Workspace.terminalFontPointSize -float 15' <<<"$out" || fail "Rex font size not set"
 grep -q 'Workspace.darkThemeID' <<<"$out" && fail "overwrote a chosen Rex theme"
@@ -329,5 +352,43 @@ chmod +x "$HOME/bin/rex"
 # shellcheck disable=SC2016 # for zsh to expand
 out=$(REX_BLOCK=b1 zsh -fc 'source "$HOME/.config/zsh/rexdev.zsh"; rexdev -w --help' 2>&1) && fail "rexdev accepted --help as branch name"
 grep -q 'invalid branch name' <<<"$out" || fail "rexdev unclear invalid branch error: $out"
+
+# dotbrew.zsh caches static tool init outputs and auto-invalidates on binary upgrade.
+cache_home="$HOME/zsh-cache"
+tool_v1="$HOME/tool-v1"
+tool_v2="$HOME/tool-v2"
+cache_bin="$HOME/cache-bin"
+mkdir -p "$tool_v1" "$tool_v2" "$cache_bin"
+cat >"$tool_v1/zoxide" <<'EOF'
+#!/bin/bash
+echo "v1" >>"$CACHE_CALLS"
+echo 'ZOXIDE_VER=1'
+EOF
+cat >"$tool_v2/zoxide" <<'EOF'
+#!/bin/bash
+echo "v2" >>"$CACHE_CALLS"
+echo 'ZOXIDE_VER=2'
+EOF
+chmod +x "$tool_v1/zoxide" "$tool_v2/zoxide"
+ln -s "$tool_v1/zoxide" "$cache_bin/zoxide"
+export CACHE_CALLS="$HOME/cache-calls.log"
+: >"$CACHE_CALLS"
+# First start populates cache; second start reuses it without calling zoxide again.
+# shellcheck disable=SC2016 # for zsh to expand
+out1=$(XDG_CACHE_HOME="$cache_home" HOMEBREW_PREFIX="$STUB_PREFIX" PATH="$cache_bin:$system" \
+  zsh -fc 'source "$HOME/.config/zsh/dotbrew.zsh"; print "v=$ZOXIDE_VER"' 2>/dev/null)
+# shellcheck disable=SC2016 # for zsh to expand
+out2=$(XDG_CACHE_HOME="$cache_home" HOMEBREW_PREFIX="$STUB_PREFIX" PATH="$cache_bin:$system" \
+  zsh -fc 'source "$HOME/.config/zsh/dotbrew.zsh"; print "v=$ZOXIDE_VER"' 2>/dev/null)
+[ "$out1" = "v=1" ] && [ "$out2" = "v=1" ] || fail "cached zoxide init failed: $out1 / $out2"
+[ "$(wc -l <"$CACHE_CALLS" | tr -d ' ')" = 1 ] || fail "zoxide init ran twice instead of using cache: $(cat "$CACHE_CALLS")"
+[ "$(/usr/bin/stat -f '%Lp' "$cache_home/dotbrew")" = 700 ] || fail "dotbrew cache dir mode is not 700"
+# Upgrading the symlink target invalidates cache even with an older mtime.
+touch -t 202001010000 "$tool_v2/zoxide"
+ln -sf "$tool_v2/zoxide" "$cache_bin/zoxide"
+# shellcheck disable=SC2016 # for zsh to expand
+out3=$(XDG_CACHE_HOME="$cache_home" HOMEBREW_PREFIX="$STUB_PREFIX" PATH="$cache_bin:$system" \
+  zsh -fc 'source "$HOME/.config/zsh/dotbrew.zsh"; print "v=$ZOXIDE_VER"' 2>/dev/null)
+[ "$out3" = "v=2" ] || fail "cache did not invalidate on binary path change: $out3"
 
 echo "ok"

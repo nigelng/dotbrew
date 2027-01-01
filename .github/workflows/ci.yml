@@ -21,9 +21,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Install lint tools
-        run: sudo apt-get update && sudo apt-get install -y shellcheck zsh lua5.4
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh lua5.4
       - name: Shellcheck scripts
-        run: shellcheck install.sh setup.sh tests/*.sh home/.local/bin/fview
+        run: shellcheck install.sh setup.sh tests/*.sh home/.local/bin/fview home/.local/bin/browse
       - name: Check zsh syntax
         run: for f in home/.config/zsh/*.zsh; do zsh -n "$f"; done
       - name: Check Lua syntax
@@ -85,6 +85,8 @@ jobs:
       - run: tests/test-install.sh
       - run: tests/test-fview.sh
       - name: Every Brewfile entry still exists
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
           brew bundle list --formula --file Brewfile | xargs brew info --formula >/dev/null
           brew bundle list --cask --file Brewfile | xargs brew info --cask >/dev/null
