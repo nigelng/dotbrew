@@ -203,14 +203,14 @@ EOF
 chmod +x "$HOME/bin/sudo"
 touchid() { /bin/bash "$repo/setup.sh" touchid 2>&1; }
 tid="auth sufficient pam_tid.so"
-both="auth optional /usr/local/lib/pam/pam_reattach.so
-$tid"
 BREW_FAILS=pam-reattach touchid >/dev/null && fail "touchid: missing pam-reattach not reported"
 [ "$(cat "$DOTBREW_SUDO_LOCAL")" = "$tid" ] || fail "touchid: not on without pam-reattach"
 BREW_FAILS=pam-reattach touchid >/dev/null && fail "touchid: second failure not reported"
 [ "$(cat "$DOTBREW_SUDO_LOCAL")" = "$tid" ] || fail "touchid: changed without pam-reattach"
 touchid >/dev/null || fail "touchid: repair failed"
-[ "$(cat "$DOTBREW_SUDO_LOCAL")" = "$both" ] || fail "touchid: pam-reattach not added"
+grep -qE '^auth optional (/usr/local/lib/pam|/Library/Security/dotbrew)/pam_reattach\.so$' "$DOTBREW_SUDO_LOCAL" ||
+  fail "touchid: pam-reattach not added: $(cat "$DOTBREW_SUDO_LOCAL")"
+grep -qx "$tid" "$DOTBREW_SUDO_LOCAL" || fail "touchid: pam_tid missing"
 grep -q 'already on' <<<"$(touchid)" || fail "touchid: repaired again"
 printf '# from IT\n%s\n' "$tid" >"$DOTBREW_SUDO_LOCAL"
 grep -q 'leaving it alone' <<<"$(touchid)" || fail "touchid: no notice for a file from IT"
@@ -218,7 +218,22 @@ grep -q 'leaving it alone' <<<"$(touchid)" || fail "touchid: no notice for a fil
 $tid" ] || fail "touchid: changed a file from IT"
 rm "$DOTBREW_SUDO_LOCAL"
 touchid >/dev/null
-[ "$(cat "$DOTBREW_SUDO_LOCAL")" = "$both" ] || fail "touchid: fresh setup"
+grep -qE '^auth optional (/usr/local/lib/pam|/Library/Security/dotbrew)/pam_reattach\.so$' "$DOTBREW_SUDO_LOCAL" ||
+  fail "touchid: fresh setup"
+
+# Unsafe (non-root) DOTBREW_PAM_MODULE directory is refused; falls back to pam_tid only.
+rm "$DOTBREW_SUDO_LOCAL"
+mkdir -p "$HOME/unsafe-pam"
+out=$(DOTBREW_PAM_MODULE="$HOME/unsafe-pam/pam_reattach.so" touchid) && fail "touchid: accepted non-root pam dir"
+grep -q 'no root-owned directory' <<<"$out" || fail "touchid: unclear unsafe dir warning: $out"
+[ "$(cat "$DOTBREW_SUDO_LOCAL")" = "$tid" ] || fail "touchid: wrote unsafe pam_reattach path"
+
+# Symlinked sudo_local is left alone.
+rm "$DOTBREW_SUDO_LOCAL"
+ln -s "$HOME/nowhere" "$DOTBREW_SUDO_LOCAL"
+out=$(touchid) && fail "touchid: did not warn on symlinked sudo_local"
+grep -q 'is a symlink' <<<"$out" || fail "touchid: unclear symlink warning: $out"
+rm -f "$DOTBREW_SUDO_LOCAL"
 
 printf '#!/bin/bash\necho "duti $*"\n' >"$HOME/bin/duti"
 chmod +x "$HOME/bin/duti"
@@ -271,4 +286,48 @@ out=$(/bin/bash "$repo/setup.sh" --dry-run --skip-auth 2>&1) || fail "skip-auth:
 grep -q "to sign in, then" <<<"$out" && fail "skip-auth: Claude sign-in still listed as to do"
 
 /bin/bash "$repo/setup.sh" nope >/dev/null 2>&1 && fail "unknown step accepted"
+/bin/bash "$repo/setup.sh" '*' >/dev/null 2>&1 && fail "glob step accepted"
+/bin/bash "$repo/setup.sh" 'brew dotfiles' >/dev/null 2>&1 && fail "space-joined step accepted"
+
+# Symlinked ~/.zshrc and ~/.ssh/config: backed up and replaced without mutating targets.
+sym_home="$HOME/sym-home"
+mkdir -p "$sym_home/.local/state/dotbrew" "$sym_home/.ssh" "$sym_home/ext"
+touch "$sym_home/.local/state/dotbrew/checklist-passed"
+printf 'keep-zshrc\n' >"$sym_home/ext/zshrc"
+printf 'Host ext\n  User extuser\n' >"$sym_home/ext/ssh_config"
+ln -s "$sym_home/ext/zshrc" "$sym_home/.zshrc"
+ln -s "$sym_home/ext/ssh_config" "$sym_home/.ssh/config"
+HOME="$sym_home" /bin/bash "$repo/setup.sh" dotfiles >/dev/null
+[ ! -L "$sym_home/.zshrc" ] || fail "zshrc remained a symlink"
+[ ! -L "$sym_home/.ssh/config" ] || fail "ssh config remained a symlink"
+[ "$(cat "$sym_home/ext/zshrc")" = keep-zshrc ] || fail "mutated external zshrc symlink target"
+[ "$(cat "$sym_home/ext/ssh_config")" = $'Host ext\n  User extuser' ] || fail "mutated external ssh config symlink target"
+grep -q 'keep-zshrc' "$sym_home/.zshrc" || fail "lost content when detaching zshrc symlink"
+grep -q 'Include ~/.ssh/dotbrew.conf' "$sym_home/.ssh/config" || fail "did not add dotbrew.conf include"
+[ "$(/usr/bin/stat -f '%Lp' "$sym_home/.ssh")" = 700 ] || fail ".ssh mode is not 700"
+[ "$(/usr/bin/stat -f '%Lp' "$sym_home/.ssh/config")" = 600 ] || fail ".ssh/config mode is not 600"
+
+# Symlinked parent directory is refused instead of linking through it.
+mkdir -p "$sym_home/ext-nvim"
+rm -rf "$sym_home/.config/nvim"
+ln -s "$sym_home/ext-nvim" "$sym_home/.config/nvim"
+out=$(HOME="$sym_home" /bin/bash "$repo/setup.sh" dotfiles 2>&1) && fail "linked through symlinked parent dir"
+grep -q 'refusing to link through symlinked directory' <<<"$out" || fail "no symlinked parent warning: $out"
+[ ! -e "$sym_home/ext-nvim/init.lua" ] || fail "wrote inside symlinked parent dir"
+
+# dotbrew.zsh without zsh-history-substring-search must not bind missing widgets.
+# shellcheck disable=SC2016 # for zsh to expand
+bound=$(HOMEBREW_PREFIX="$HOME/none" zsh -fc 'source "$HOME/.config/zsh/dotbrew.zsh"; bindkey "^[[A"' 2>/dev/null || true)
+grep -q 'history-substring-search-up' <<<"$bound" && fail "bound missing history-substring-search widget"
+
+# rexdev: rejects leading-dash branch names and works under nounset.
+# shellcheck disable=SC2016 # for zsh to expand
+out=$(zsh -fc 'setopt nounset; source "$HOME/.config/zsh/rexdev.zsh"; rexdev --help' 2>&1) || fail "rexdev --help failed under nounset: $out"
+grep -q 'usage: rexdev' <<<"$out" || fail "rexdev --help missing usage: $out"
+printf '#!/bin/bash\n' >"$HOME/bin/rex"
+chmod +x "$HOME/bin/rex"
+# shellcheck disable=SC2016 # for zsh to expand
+out=$(REX_BLOCK=b1 zsh -fc 'source "$HOME/.config/zsh/rexdev.zsh"; rexdev -w --help' 2>&1) && fail "rexdev accepted --help as branch name"
+grep -q 'invalid branch name' <<<"$out" || fail "rexdev unclear invalid branch error: $out"
+
 echo "ok"

@@ -36,7 +36,7 @@ Keep the clone where it is, because the config files are links into it.
 This clones the repo to `~/Workspaces/dotbrew`, or updates it there, then starts `setup.sh`, checklist included:
 
 ```sh
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/nigelng/dotbrew/main/install.sh)"
+/bin/bash -c "$(curl -fsSL --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/nigelng/dotbrew/main/install.sh)"
 ```
 
 The shortcut runs code you haven't read, and some company security tools block that, so prefer the clone above on a managed Mac.
@@ -85,7 +85,7 @@ Replaced files go to `~/.local/state/dotbrew/backup/`.
 
 | What | Where |
 | --- | --- |
-| Packages, apps, fonts | `Brewfile` |
+| Packages, apps, fonts | `Brewfile` (removing `git-delta` or `git-lfs` also requires updating `home/.config/git/config`) |
 | Default apps for file types | `step_openwith` in `setup.sh` |
 | Rex theme, font and layout | `config/rex-settings.tsv`. Only settings not yet set in Rex are written. To apply one again, run `defaults delete com.superlogical.rex <key>`, then `./setup.sh rex`. |
 | Shared config | `home/`, which mirrors `$HOME` |

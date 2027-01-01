@@ -75,6 +75,14 @@ echo keep >"$clone/file"
 out=$(install) && fail "accepted a folder that is not dotbrew"
 grep -q 'not a clone' <<<"$out" || fail "unclear error: $out"
 [ "$(cat "$clone/file")" = keep ] || fail "touched someone else's folder"
+
+# A non-git subfolder inside a parent git repo must also be rejected.
+parent_repo="$tmp/parent-repo"
+git init -q -b main "$parent_repo"
+git -C "$parent_repo" remote add origin "$DOTBREW_URL"
+mkdir -p "$parent_repo/sub"
+out=$(DOTBREW_DIR="$parent_repo/sub" install) && fail "accepted subfolder of another git repo"
+grep -q 'not a clone' <<<"$out" || fail "unclear subfolder error: $out"
 # Homebrew missing: a stub curl serves an installer that creates a stub brew.
 rm -rf "$clone"
 mkdir -p "$tmp/bare" "$tmp/brewbin"
